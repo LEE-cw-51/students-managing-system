@@ -220,6 +220,27 @@ describe('/api/[name] dispatcher', () => {
     assert.equal(await withService(b.wid, (api) => api.getClassList({}).find((c) => c.class_id === bClass.class_id).class_name), 'B반');
   });
 
+  it('a session for A cannot read, edit or purge a student id that exists only in B', async () => {
+    const bOnly = await withService(b.wid, (api) => {
+      api.createStudent({ ...STUDENT, name: 'B둘째' });
+      return api.createStudent({ ...STUDENT, name: 'B셋째' });
+    });
+    const before = await withService(b.wid, (api) => api.getStudent(bOnly.student_id));
+    signIn(a);
+    for (const [name, ...args] of [
+      ['getStudent', bOnly.student_id],
+      ['getStudentOverview', bOnly.student_id],
+      ['getCounselingNotes', bOnly.student_id],
+      ['updateStudent', { ...STUDENT, student_id: bOnly.student_id, name: '바꿈' }],
+      ['purgeStudent', { student_id: bOnly.student_id, confirm_name: 'B셋째' }]
+    ]) {
+      const out = await callApi(name, ...args);
+      assert.equal(out.body.ok, false, name);
+      assert.doesNotMatch(JSON.stringify(out.body), /B셋째/, name);
+    }
+    assert.deepEqual(await withService(b.wid, (api) => api.getStudent(bOnly.student_id)), before);
+  });
+
   it('refuses service functions that are not public', async () => {
     signIn(a);
     for (const name of ['consumeOAuthJti', 'saveAgentTurn', 'applyAgentProposal', 'getMonthlyReportContext', 'constructor', '__proto__']) {

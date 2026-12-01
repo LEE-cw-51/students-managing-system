@@ -165,7 +165,22 @@ LMS.DEFAULT_SETTINGS = {
   assignment_E: '59~51%',
   assignment_F: '50% 이하',
   allowed_emails: '',
-  mcp_write_mode: 'read_only'
+  mcp_write_mode: 'read_only',
+  // 실명 AI 전송: 'off'(기본)면 외부 AI로 가는 내용에서 학생 이름·학교를 별칭(S1…)으로 바꾼다.
+  real_name_ai: 'off',
+  // 'on'으로 바꾼 때(서버가 기록). 꺼지면 비운다.
+  real_name_ai_at: ''
+};
+
+/** True only when a Settings value (or the settings map) turns real-name AI sending on. */
+LMS.realNameAiOn = function (valueOrSettings) {
+  var v = valueOrSettings && typeof valueOrSettings === 'object' ? valueOrSettings.real_name_ai : valueOrSettings;
+  return LMS.toStr(v).toLowerCase() === 'on';
+};
+
+/** The alias an AI payload uses for the student at index i (0-based): S1, S2… */
+LMS.studentAlias = function (i) {
+  return 'S' + (i + 1);
 };
 /**
  * Claude connector write modes; the first is the default. Claude never approves or rejects:

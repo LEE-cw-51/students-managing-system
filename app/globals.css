@@ -162,4 +162,20 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   background: var(--warn-soft); border-radius: 12px; padding: 10px 12px;
 }
 .oauth-actions { display: flex; gap: 8px; }
+
+/* ---------- 2단계 인증 (login step + settings card) ---------- */
+.tf-lead { margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
+.tf-steps { margin: 0 0 12px; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.tf-label { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.tf-secret-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tf-secret { font-size: 15px; letter-spacing: .04em; word-break: break-all; padding: 6px 10px; border-radius: 8px; background: var(--bg); }
+.tf-uri { margin: 4px 0 8px; font-size: 13px; }
+.tf-uri-raw { margin: 0 0 12px; font-size: 12px; }
+.tf-uri-raw code { display: block; margin-top: 6px; word-break: break-all; }
+.tf-warn { margin: 0 0 10px; padding: 8px 12px; border-radius: 12px; background: var(--warn-soft); color: var(--ink); font-size: 13px; line-height: 1.5; }
+.tf-codes { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+.tf-codes code { font-size: 14px; letter-spacing: .03em; }
+.tf-back { margin: 10px 0 0; text-align: center; }
+.login-card .tf-continue { width: 100%; margin-top: 12px; }
+.tf-code-form { align-items: flex-end; }
 .login-card .oauth-actions .btn[type="submit"] { flex: 1; margin-top: 0; }

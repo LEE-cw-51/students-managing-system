@@ -3,6 +3,8 @@ import { getSession, serviceFor } from '../../../lib/auth.js';
 import { draftClassPlan } from '../../../lib/plan-ai.js';
 import { errorResponse } from '../../../lib/api-error.js';
 import { guardPost } from '../../../lib/request-guard.js';
+import { AUDIT_ACTIONS, auditContext } from '../../../lib/audit.js';
+import { recordAudit } from '../../../lib/store.js';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -20,7 +22,8 @@ export async function POST(req) {
     return NextResponse.json({ ok: false, error: '반과 월을 선택해 주세요.' }, { status: 400 });
   }
   try {
-    const board = await draftClassPlan(body.class_id, body.month, serviceFor(session));
+    await recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.AI_SEND_CLASS_PLAN, target: String(body.class_id) }]);
+    const board = await draftClassPlan(body.class_id, body.month, serviceFor(session, req));
     return NextResponse.json({ ok: true, data: board });
   } catch (e) {
     return errorResponse(e);

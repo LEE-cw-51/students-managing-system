@@ -48,6 +48,12 @@ export async function POST(req) {
       }
       return loginPage(`locked-${Math.max(1, Math.ceil(result.retryAfterMs / 60000))}`);
     }
+    if (result.reason === 'second_factor') {
+      if (json) return NextResponse.json({ ok: false, step: 'two_factor', error: '2단계 인증 코드를 입력해 주세요.' }, { status: 401 });
+      const query = new URLSearchParams({ step: '2fa' });
+      if (next) query.set('next', next);
+      return new NextResponse(null, { status: 303, headers: { Location: `/login?${query.toString()}` } });
+    }
     if (result.reason === 'bad_credentials') return fail(1);
     return fail(3);
   }

@@ -7,6 +7,7 @@ import PageHeader from '@/components/ui/PageHeader';
 import { Async, PageSkeleton } from '@/components/ui/Feedback';
 import Badges from '@/components/domain/Badges';
 import StudentForm from '@/components/domain/student/StudentForm';
+import PurgeStudentDialog from '@/components/domain/student/PurgeStudentDialog';
 import {
   OverviewTab, LessonsTab, HomeworkTab, GradesTab
 } from '@/components/domain/student/StudentTabs';
@@ -29,6 +30,7 @@ function Workspace() {
   const boot = useBoot();
   const tab = useTab(TABS);
   const [editing, setEditing] = useState(false);
+  const [purging, setPurging] = useState(false);
   const header = useApi(() => api('getStudent', id), [id]);
   const overview = useApi(() => api('getStudentOverview', id), [id]);
 
@@ -56,6 +58,7 @@ function Workspace() {
                 <>
                   {telHref(s.parent_phone) ? <a className="btn secondary" href={telHref(s.parent_phone)}>학부모 전화</a> : null}
                   <button type="button" className="btn secondary" onClick={() => setEditing(true)}>정보 수정</button>
+                  <button type="button" className="btn secondary" onClick={() => setPurging(true)}>완전 파기…</button>
                 </>
               )}
             />
@@ -79,6 +82,7 @@ function Workspace() {
               <CounselingTab studentId={id} onChanged={overview.reload} />
             </TabPanel>
             {editing ? <StudentForm initial={s} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} /> : null}
+            {purging ? <PurgeStudentDialog student={s} onClose={() => setPurging(false)} /> : null}
           </>
         );
       }}

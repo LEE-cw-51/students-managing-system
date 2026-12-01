@@ -4,6 +4,8 @@ import { isAgentConfigured } from '../../../lib/ai-client.js';
 import { runAgentTurn } from '../../../lib/agent.js';
 import { errorDetails, errorResponse } from '../../../lib/api-error.js';
 import { guardPost } from '../../../lib/request-guard.js';
+import { AUDIT_ACTIONS, auditContext } from '../../../lib/audit.js';
+import { recordAudit } from '../../../lib/store.js';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -37,7 +39,9 @@ export async function POST(req) {
     message,
     clientTurnId: /^[\w-]{1,64}$/.test(clientTurnId) ? clientTurnId : ''
   };
-  const run = serviceFor(session);
+  const run = serviceFor(session, req);
+  // Which feature sent data to the AI, not what was sent.
+  await recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.AI_SEND_AGENT, target: '' }]);
   if (body.stream === true) return streamTurn(turn, run, req.signal);
   try {
     const data = await runAgentTurn(turn, run);

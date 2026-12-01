@@ -257,6 +257,7 @@ var STUDENTS_PUBLIC = [
   'getStudent',
   'previewGradePromotion',
   'promoteGrades',
+  'purgeStudent',
   'setStudentsStatus',
   'updateStudent'
 ];

@@ -135,7 +135,7 @@ function InviteModal({ workspace, ttlHours, onClose, onCreated }) {
   );
 }
 
-function UserRow({ user, me, onReset, onToggle, busy }) {
+function UserRow({ user, me, onReset, onToggle, onClearTwoFactor, busy }) {
   const isMe = user.id === me;
   return (
     <tr className={user.disabled ? 'adm-off' : undefined}>
@@ -150,7 +150,10 @@ function UserRow({ user, me, onReset, onToggle, busy }) {
           <div key={w.id}>{w.name || '이름 없음'} <span className="muted">· {MEMBER_LABEL[w.role] || w.role}</span></div>
         )) : <span className="tag warn">없음</span>}
       </td>
-      <td data-label="상태">{user.disabled ? <span className="tag danger">비활성</span> : <span className="tag ok">사용 중</span>}</td>
+      <td data-label="상태">
+        {user.disabled ? <span className="tag danger">비활성</span> : <span className="tag ok">사용 중</span>}
+        {user.two_factor ? <span className="tag muted" title="2단계 인증 사용 중">2단계</span> : null}
+      </td>
       <td data-label="관리">
         <span className="cluster adm-actions">
           <button type="button" className="btn sm secondary" disabled={busy || user.disabled} onClick={() => onReset(user)}
@@ -161,6 +164,9 @@ function UserRow({ user, me, onReset, onToggle, busy }) {
             <button type="button" className="btn sm secondary" disabled={busy || isMe} onClick={() => onToggle(user, true)}
               title={isMe ? '지금 로그인한 계정은 비활성화할 수 없습니다.' : undefined}>비활성화</button>
           )}
+          {user.two_factor && !isMe ? (
+            <button type="button" className="btn sm secondary" disabled={busy} onClick={() => onClearTwoFactor(user)}>2단계 인증 해제</button>
+          ) : null}
         </span>
       </td>
     </tr>
@@ -218,6 +224,26 @@ export default function UsersAdmin() {
     }
   };
 
+  const clearTwoFactor = async (user) => {
+    const ok = await confirm({
+      title: '2단계 인증 해제',
+      message: `${user.email} 계정의 2단계 인증을 끄고 복구 코드를 모두 지웁니다. 휴대폰과 복구 코드를 모두 잃어버린 경우에만 본인 확인 뒤에 해제하세요. 관리자 계정이고 관리자 2단계 인증이 필수라면 다음 로그인 때 다시 설정해야 합니다.`,
+      confirmLabel: '해제',
+      danger: true
+    });
+    if (!ok) return;
+    setBusyId(user.id);
+    try {
+      const next = await adminApi(`users/${encodeURIComponent(user.id)}/two-factor`, {});
+      state.setData((d) => ({ ...d, users: d.users.map((u) => (u.id === next.id ? { ...u, ...next } : u)) }));
+      toast('2단계 인증을 해제했습니다.');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const created = (res) => {
     setInviting(false);
     setLink({ title: '초대 링크', lead: `${res.email} 님에게 이 링크를 전달해 주세요. 링크에서 비밀번호를 정하면 계정이 만들어집니다.`, ...res });
@@ -239,7 +265,7 @@ export default function UsersAdmin() {
               </thead>
               <tbody>
                 {d.users.map((u) => (
-                  <UserRow key={u.id} user={u} me={d.me} busy={busyId === u.id} onReset={reset} onToggle={toggle} />
+                  <UserRow key={u.id} user={u} me={d.me} busy={busyId === u.id} onReset={reset} onToggle={toggle} onClearTwoFactor={clearTwoFactor} />
                 ))}
               </tbody>
             </table>

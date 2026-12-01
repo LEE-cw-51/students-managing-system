@@ -17,7 +17,7 @@ export async function POST(req, ctx) {
   const body = await req.json().catch(() => ({}));
   const args = Array.isArray(body.args) ? body.args : [];
   try {
-    const data = await serviceFor(session)((api) => {
+    const data = await serviceFor(session, req)((api) => {
       if (name === 'apiBatch') {
         const calls = args[0] || [];
         return calls.map((c) => {

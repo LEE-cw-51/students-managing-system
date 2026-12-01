@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getSession, serviceFor } from '../../lib/auth.js';
 import { isAiConfigured, isAgentConfigured } from '../../lib/ai-client.js';
+import { workspaceRoleOf } from '../../lib/workspace-data.js';
 import AppShell from '@/components/shell/AppShell';
 import './app.css';
 
@@ -19,7 +20,9 @@ export default async function LmsLayout({ children }) {
     ...boot,
     ai_enabled: isAiConfigured(),
     agent_enabled: isAgentConfigured(),
-    user: { email: session.email, name: session.name, role: session.role }
+    user: { email: session.email, name: session.name, role: session.role },
+    // Whether this user owns the workspace: only owners may download or delete all of its data.
+    owner: await workspaceRoleOf(session.uid, session.wid).then((r) => r === 'owner', () => false)
   };
   return (
     <AppShell boot={boot}>
