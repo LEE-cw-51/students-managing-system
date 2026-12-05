@@ -15,7 +15,8 @@ import { useBoot } from '@/components/shell/AppShell';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 
 const GROUPS = [
-  { key: 'regular', label: '운영 중 · 정규', test: (c) => c.status === '운영' && c.class_type !== '시험대비' },
+  { key: 'regular', label: '운영 중 · 정규', test: (c) => c.status === '운영' && (c.class_type || '정규') === '정규' },
+  { key: 'special', label: '운영 중 · 특강', test: (c) => c.status === '운영' && c.class_type === '특강' },
   { key: 'exam', label: '운영 중 · 시험대비', test: (c) => c.status === '운영' && c.class_type === '시험대비' },
   { key: 'closed', label: '종료', test: (c) => c.status !== '운영' }
 ];
@@ -84,7 +85,10 @@ function Workspace() {
           || (boot.search.classes || []).find((c) => c.id === id)?.schedule_label
           || '';
         const studentCount = ov ? ov.roster.length : (cls.student_count ?? (cls.students || []).length);
-        const meta = [schedule || '시간표 없음', cls.grade, `학생 ${studentCount}명`].filter(Boolean).join(' · ');
+        const specialRange = cls.class_type === '특강' && cls.start_date && cls.end_date
+          ? `${cls.start_date}~${cls.end_date}`
+          : '';
+        const meta = [schedule || '시간표 없음', specialRange, cls.grade, `학생 ${studentCount}명`].filter(Boolean).join(' · ');
         const period = ov && ov.exam && ov.exam.period;
         const back = cls.class_type === '시험대비' && cls.exam_period_id
           ? { href: `/exams/periods/${cls.exam_period_id}`, label: `‹ ${(period && period.title) || '시험대비 기간'}` }
@@ -100,6 +104,7 @@ function Workspace() {
                 <>
                   {cls.status !== '운영' ? <span className="tag muted">{cls.status}</span> : null}
                   {cls.class_type === '시험대비' ? <span className="tag amber">시험대비</span> : null}
+                  {cls.class_type === '특강' ? <span className="tag" title="단기 특강 · 정규 반과 병행">특강</span> : null}
                 </>
               )}
               actions={(

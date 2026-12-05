@@ -61,6 +61,7 @@ var ASSIGNMENTS_BAG = {
 /** examPeriods internal name → bag name. */
 var EXAM_PERIODS_BAG = {
   saveExamPeriod: 'save',
+  createExamClasses: 'createClasses',
   applyExamGroups: 'applyGroups',
   setPeriodSuspendedClasses: 'setSuspended',
   closeExamPeriod: 'close',

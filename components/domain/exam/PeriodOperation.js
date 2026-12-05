@@ -117,7 +117,7 @@ function AddModal({ cls, period, onClose, onDone }) {
 function SuspendModal({ detail, onClose, onDone }) {
   const boot = useBoot();
   const toast = useToast();
-  const regular = (boot.search.classes || []).filter((c) => c.status === '운영' && c.class_type !== '시험대비');
+  const regular = (boot.search.classes || []).filter((c) => c.status === '운영' && (c.class_type || '정규') === '정규');
   const [ids, setIds] = useState(() => new Set(detail.suspended.map((s) => s.class_id)));
   const toggle = (id) => setIds((set) => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const save = async () => {

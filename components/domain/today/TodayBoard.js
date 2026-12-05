@@ -94,7 +94,7 @@ export default function TodayBoard({ date, state, onOpenClass }) {
                 {b.classes.map((c) => (
                   <button key={c.class_id} type="button" className={'class-card' + (c.complete ? ' is-done' : '')} onClick={() => onOpenClass(c.class_id)}>
                     <span className="class-card-time">{c.start_time}{c.end_time ? `–${c.end_time}` : ''}</span>
-                    <strong className="class-card-name">{c.class_name}{c.class_type === '시험대비' ? <span className="tag amber" style={{ marginLeft: 6 }} title="학교 시험 기간에만 운영하는 임시 반">시험대비</span> : null}</strong>
+                    <strong className="class-card-name">{c.class_name}{c.class_type === '시험대비' ? <span className="tag amber" style={{ marginLeft: 6 }} title="학교 시험 기간에만 운영하는 임시 반">시험대비</span> : c.class_type === '특강' ? <span className="tag" style={{ marginLeft: 6 }} title="단기 특강 · 정규 반과 병행">특강</span> : null}</strong>
                     <span className="class-card-meta">
                       {c.complete ? <span className="tag ok">기록 완료</span>
                         : c.recorded_count ? <span className="tag amber">기록 {c.recorded_count}/{c.student_count}</span>

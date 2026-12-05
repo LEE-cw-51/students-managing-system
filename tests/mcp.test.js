@@ -247,6 +247,34 @@ describe('mcp tool calls', () => {
     assert.equal(out.students[0].student_id, hong.student_id);
   });
 
+  it('with real_name_ai off, tool results use aliases and omit counseling body', async () => {
+    const { api, hong, run } = setup();
+    assert.equal(api.getSettings().real_name_ai, 'off');
+    api.saveCounselingNote({
+      student_id: hong.student_id, kind: '학부모', counsel_date: '2026-09-14',
+      title: '비공개 상담', content: '아버지 사업으로 집중이 어렵다고 함'
+    });
+    const search = parse(await handleToolCall('search_students', { query: '길동' }, { run, mode: 'read_only' }));
+    assert.equal(search.count, 1);
+    assert.equal(search.students[0].student_id, hong.student_id);
+    assert.notEqual(search.students[0].name, '홍길동');
+    assert.match(search.students[0].name, /^S\d+$/);
+    assert.ok(!JSON.stringify(search).includes('홍길동'));
+
+    const notes = parse(await handleToolCall('get_counseling_notes', { student_id: hong.student_id }, { run, mode: 'read_only' }));
+    const blob = JSON.stringify(notes);
+    assert.ok(!blob.includes('아버지 사업'));
+    assert.ok(!blob.includes('비공개 상담'));
+    assert.ok(!blob.includes('홍길동'));
+    assert.ok(blob.includes('상담 원문은 외부 AI에 보내지 않습니다'));
+
+    api.saveSettings({ real_name_ai: 'on' });
+    const real = parse(await handleToolCall('search_students', { query: '길동' }, { run, mode: 'read_only' }));
+    assert.equal(real.students[0].name, '홍길동');
+    const realNotes = parse(await handleToolCall('get_counseling_notes', { student_id: hong.student_id }, { run, mode: 'read_only' }));
+    assert.ok(JSON.stringify(realNotes).includes('아버지 사업'));
+  });
+
   it('returns errors as readable tool results', async () => {
     const { run } = setup();
     const unknown = await handleToolCall('drop_tables', {}, { run, mode: 'proposal' });
@@ -271,7 +299,8 @@ describe('mcp tool calls', () => {
     assert.equal(res.isError, undefined);
     const out = parse(res);
     assert.match(out.status, /승인 대기/);
-    assert.match(out.change, /홍길동 · 2026-09-14 중2 A반 출결: 출석 → 결석/);
+    assert.match(out.change, /S\d+ · 2026-09-14 중2 A반 출결: 출석 → 결석/);
+    assert.ok(!out.change.includes('홍길동'));
     assert.equal(lessonOf(hong.student_id).attendance, '출석');
     const proposals = store.readTable('AgentProposals');
     assert.equal(proposals.length, 1);
@@ -475,7 +504,7 @@ describe('/api/mcp route', () => {
   }
 
   const callTool = (name, args, id = 9) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
-  const studentNames = async (res) => JSON.parse((await res.json()).result.content[0].text).students.map((s) => s.name);
+  const searchStudents = async (res) => JSON.parse((await res.json()).result.content[0].text).students;
 
   function assertUnauthorized(res) {
     assert.equal(res.status, 401);
@@ -522,8 +551,16 @@ describe('/api/mcp route', () => {
     const teacherAuth = { Authorization: `Bearer ${await accessToken(teacher)}` };
     const adminAuth = { Authorization: `Bearer ${await accessToken(admin)}` };
 
-    assert.deepEqual(await studentNames(await POST(rpc(callTool('search_students', { query: '쪽학생' }), teacherAuth))), ['강사쪽학생']);
-    assert.deepEqual(await studentNames(await POST(rpc(callTool('search_students', { query: '쪽학생' }), adminAuth))), ['관리자쪽학생']);
+    // Default real_name_ai off: MCP returns aliases; each token still sees only its own workspace.
+    const teacherHit = await searchStudents(await POST(rpc(callTool('search_students', { query: '쪽학생' }), teacherAuth)));
+    const adminHit = await searchStudents(await POST(rpc(callTool('search_students', { query: '쪽학생' }), adminAuth)));
+    assert.equal(teacherHit.length, 1);
+    assert.equal(adminHit.length, 1);
+    assert.notEqual(teacherHit[0].student_id, adminHit[0].student_id);
+    assert.match(teacherHit[0].name, /^S\d+$/);
+    assert.match(adminHit[0].name, /^S\d+$/);
+    assert.ok(!JSON.stringify([teacherHit, adminHit]).includes('강사쪽학생'));
+    assert.ok(!JSON.stringify([teacherHit, adminHit]).includes('관리자쪽학생'));
 
     const pendingIn = (wid) => withService(wid, (api) => api.listPendingProposals().length);
     const adminBefore = await pendingIn(DEFAULT_WORKSPACE_ID);

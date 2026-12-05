@@ -202,6 +202,7 @@ describe('monthly report AI payload without real names', () => {
     assert.match(sent, /"ref": "S\d+"/);
     assert.ok(sent.includes(COUNSELING_OMITTED));
     assert.match(sent, /불안해함/);
+    assert.ok(!sent.includes('부모님 연락처'), 'student memo is omitted when real names are off');
     assert.equal(out.text, `【학습 분석】\n${NAME} 학생은 성실합니다.`);
   });
 

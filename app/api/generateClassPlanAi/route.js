@@ -22,8 +22,11 @@ export async function POST(req) {
     return NextResponse.json({ ok: false, error: '반과 월을 선택해 주세요.' }, { status: 400 });
   }
   try {
-    await recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.AI_SEND_CLASS_PLAN, target: String(body.class_id) }]);
     const board = await draftClassPlan(body.class_id, body.month, serviceFor(session, req));
+    // Only when the model was used (split fallback never leaves an AI send row).
+    if (board && board.draft && board.draft.mode === 'ai') {
+      await recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.AI_SEND_CLASS_PLAN, target: String(body.class_id) }]);
+    }
     return NextResponse.json({ ok: true, data: board });
   } catch (e) {
     return errorResponse(e);

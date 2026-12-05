@@ -160,6 +160,8 @@ LMS.createViews = function (ctx) {
         status: c.status,
         class_type: LMS.toStr(c.class_type) || '정규',
         exam_period_id: LMS.toStr(c.exam_period_id),
+        start_date: LMS.toStr(c.start_date),
+        end_date: LMS.toStr(c.end_date),
         schedule: schedule,
         schedule_label: LMS.scheduleLabel(schedule),
         student_count: roster.length,
@@ -1307,7 +1309,7 @@ LMS.createViews = function (ctx) {
         return { class_id: c.class_id, class_name: c.class_name, schedule: schedule, schedule_label: LMS.scheduleLabel(schedule), status: c.status };
       }),
       regular_classes: classes.filter(function (c) {
-        return LMS.toStr(c.status) === '운영' && LMS.toStr(c.class_type) !== '시험대비';
+        return LMS.toStr(c.status) === '운영' && (LMS.toStr(c.class_type) || '정규') === '정규';
       }).map(function (c) {
         return { class_id: c.class_id, class_name: c.class_name, schedule_label: LMS.scheduleLabel(LMS.classSchedule(c)), suggested: !!sourceUse[c.class_id] };
       }),

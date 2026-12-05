@@ -699,6 +699,20 @@ th[aria-sort] .sort-arrow { opacity: 1; color: var(--accent); }
 .planner { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
 .period-op { grid-template-columns: minmax(0, 1fr); }
 .planner > *, .period-op > * { min-width: 0; }
+.pl-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pl-check-item {
+  display: flex; align-items: center; gap: 12px; padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--card);
+}
+.pl-check-item.is-done { border-color: var(--ok, #2f6f4e); }
+.pl-check-item.is-locked { opacity: 0.55; }
+.pl-check-mark {
+  flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2);
+}
+.pl-check-item.is-done .pl-check-mark { background: var(--ok, #2f6f4e); border-color: transparent; color: #fff; }
+.pl-check-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.pl-check-body strong { font-size: 15px; }
 .pl-nav { position: sticky; top: 55px; z-index: 15; padding: 6px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
 .pl-nav-item {
   min-height: 36px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface);

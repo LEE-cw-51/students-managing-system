@@ -278,7 +278,7 @@ function RealNameAiCard({ form, setForm, changed }) {
   return (
     <section className="card">
       <SectionHead title="AI 개인정보" changed={changed} />
-      <p className="st-hint">AI 비서와 월간 보고서 AI 초안은 외부 AI 업체에 내용을 보내 답을 받습니다. 기본으로는 학생 이름을 S1, S2 같은 별칭으로, 학교 이름을 SCH1 같은 별칭으로 바꿔 보내고 상담 기록 원문은 보내지 않습니다. 화면에는 실명으로 다시 바꿔 보여 줍니다.</p>
+      <p className="st-hint">AI 비서, 월간 보고서 AI 초안, Claude MCP 커넥터는 외부 AI 업체에 내용을 보내 답을 받습니다. 기본으로는 학생 이름을 S1, S2 같은 별칭으로, 학교 이름을 SCH1 같은 별칭으로 바꿔 보내고 상담 기록 원문은 보내지 않습니다. 화면에는 실명으로 다시 바꿔 보여 줍니다.</p>
       <Field label="실명 AI 전송" hint={on ? '켜짐: 학생 실명·학교·상담 내용이 외부 AI로 전송됩니다. 저장할 때 한 번 더 확인합니다.' : '꺼짐(기본): 별칭만 전송합니다.'}>
         {(id) => (
           <label className="cluster">
@@ -323,7 +323,7 @@ export default function SettingsPage() {
     if (LMS.realNameAiOn(form.real_name_ai) && !LMS.realNameAiOn(saved.real_name_ai)) {
       const ok = await confirm({
         title: '실명 AI 전송 켜기',
-        message: '켜면 AI 비서와 월간 보고서 AI 초안을 쓸 때 학생 실명, 학교 이름, 상담 기록 내용이 외부 AI 업체(국외 서버 포함)로 전송됩니다. 학생과 보호자의 동의가 필요한 개인정보일 수 있습니다. 켠 시각이 기록에 남습니다. 계속할까요?',
+        message: '켜면 AI 비서, 월간 보고서 AI 초안, Claude MCP 커넥터를 쓸 때 학생 실명, 학교 이름, 상담 기록 내용이 외부 AI 업체(국외 서버 포함)로 전송됩니다. 학생과 보호자의 동의가 필요한 개인정보일 수 있습니다. 켠 시각이 기록에 남습니다. 계속할까요?',
         confirmLabel: '실명 전송 켜기',
         danger: true
       });

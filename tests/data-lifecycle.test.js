@@ -125,6 +125,11 @@ describe('purgeStudent (완전 파기) on the memory store', () => {
   it('removes the student and every related row, and nothing about other students', () => {
     const kimBefore = rowsFor(seeded.kim.student_id);
     const leeBefore = rowsFor(seeded.lee.student_id);
+    // Unrelated chat that only shares a common name substring must not be purged by name match.
+    service.saveAgentTurn({
+      message: '민수 학생 일정은?',
+      reply: '홍길동이라는 단어가 들어가도 student_id가 없으면 남습니다.'
+    });
     const out = service.purgeStudent({ student_id: seeded.hong.student_id, confirm_name: '홍길동' });
     assert.equal(out.student_id, seeded.hong.student_id);
     assert.equal(out.removed.Students, 1);
@@ -132,8 +137,9 @@ describe('purgeStudent (완전 파기) on the memory store', () => {
 
     assert.equal(store.readTable('Students').some((s) => s.student_id === seeded.hong.student_id), false);
     assert.deepEqual(rowsFor(seeded.hong.student_id), Object.fromEntries(TABLES_WITH_STUDENT.map((t) => [t, 0])));
-    assert.deepEqual(mentioning('홍길동'), [], 'no row mentions the name any more');
     assert.deepEqual(mentioning(seeded.hong.student_id), [], 'no row mentions the id any more');
+    assert.ok(!mentioning('홍길동').includes('AgentProposals'));
+    assert.ok(!store.readTable('AgentMessages').some((m) => m.content.includes('서류 할 일')), 'proposal-linked AI turn is gone');
 
     assert.deepEqual(rowsFor(seeded.kim.student_id), kimBefore);
     assert.deepEqual(rowsFor(seeded.lee.student_id), leeBefore);
@@ -142,6 +148,7 @@ describe('purgeStudent (완전 파기) on the memory store', () => {
     assert.ok(store.readTable('HomeworkItems').some((i) => !i.student_id), 'class homework items stay');
     assert.ok(store.readTable('Tasks').some((t) => t.title === '일반 업무'));
     assert.ok(store.readTable('AgentMessages').some((m) => m.content.includes('오늘 일정')), 'unrelated AI history stays');
+    assert.ok(store.readTable('AgentMessages').some((m) => m.content.includes('홍길동이라는 단어')), 'name-only chat is not false-positive purged');
     assert.throws(() => service.getStudent(seeded.hong.student_id), /학생 정보를 찾을 수 없습니다/);
   });
 

@@ -149,6 +149,18 @@ describe('exam period module: 휴강 반 and 복귀일', () => {
     assert.equal(periods.classContext(cls('B'), '2026-11-05'), null, 'a cancelled period suspends nothing');
   });
 
+  it('never treats 특강 as exam-suspended, even if listed in suspended_class_ids', () => {
+    const { periods, tables } = fixture();
+    tables.Classes.push({
+      class_id: 'S', class_name: '단기특강', class_type: '특강', status: '운영',
+      start_date: '2026-11-01', end_date: '2026-11-30', schedule: MON
+    });
+    periodRow(tables).suspended_class_ids = ['A', 'S'];
+    periods.recomputeResume('P');
+    assert.equal(periods.classContext(tables.Classes.find((c) => c.class_id === 'S'), '2026-11-09'), null);
+    assert.deepEqual(periods.suspendedOn('2026-11-09').map((c) => c.class_id), ['A']);
+  });
+
   it('lists the regular classes that would meet on a date but are suspended', () => {
     const { periods, tables } = fixture();
     periods.recomputeResume('P');

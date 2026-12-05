@@ -59,6 +59,8 @@
 
 - **학생** (`Students` 행): 목록·조회·만들기·수정·퇴원·학년 진급·일괄 상태는 `src/17_Students.js`(`createStudents`)만 합니다. 배정 생명주기 훅은 계속 `src/02_Assignments.js`입니다.
 - **반·구성원** (`Classes` 행과 날짜별 명단): 만들기·수정·종료·삭제·구성원은 `src/18_Classes.js`(`createClasses`)만 합니다. 배정·시험대비 연동 훅은 Assignments/ExamPeriods에 남습니다.
+- **반 종류** (`Classes.class_type`, `LMS.CLASS_TYPES`): `정규`, `시험대비`, `특강` 세 가지입니다.
+- **특강**: 며칠~몇 주 단기 반입니다. `start_date`·`end_date` 안에서만 수업하고(`classMeetsOnDate`), 배정은 **정규 배정**입니다. 정규 반과 **병행**하며, 시험대비 휴강·임시 배정 대상이 아닙니다.
 
 ## 보고서
 
@@ -108,9 +110,10 @@
 
 시험대비 기간(`ExamPeriods` 행)의 시험대비 반, 휴강 반, 복귀일은 `src/09_ExamPeriods.js`(`createExamPeriods`)만 답하고, `ExamPeriods` 행도 이 module만 고칩니다. 임시 배정(`StudentClasses` 행)은 반 배정 module(`src/02_Assignments.js`)만 씁니다. 임시 배정이나 그 기간의 정규 배정이 바뀌면 반 배정이 `onPlacementChanged`(복귀일 재계산 알림 port)로 알리고, createService가 두 module을 만든 뒤 그 알림을 `recomputeResume`에 연결합니다. 다니는 반/열린 정규 배정·반 구성원/수업 기록 대상은 합치지 않습니다([ADR-0001](docs/adr/0001-class-membership-two-concepts-two-rosters.md)).
 
+- **편성 단계**: 기간 상세에서 체크리스트 순으로 진행합니다. (1) 빈 시험대비 반만 만들기(`createExamClasses`) → (2) 학생 넣기(`applyExamGroups`) → (3) 휴강 반 확인(`setPeriodSuspendedClasses`). 한 번에 몰아넣지 않아도 되고, 도메인 규칙(임시 배정·휴강·복귀일)은 그대로입니다.
 - **시험대비 반**: 반 종류가 `시험대비`이고 `exam_period_id`가 그 기간인 반입니다. 종료된 반도 포함합니다. (`classes`)
 - **기간 상태**: `예정`(시작 전), `진행 중`, `끝남`(날짜가 지났지만 마감 안 함), `마감`, `취소`입니다. (`state`)
-- **휴강 반**: 기간 동안 쉬는 정규 반(`suspended_class_ids`)입니다. 한꺼번에 쉬고, 학생은 각자 돌아옵니다.
+- **휴강 반**: 기간 동안 쉬는 **정규** 반(`suspended_class_ids`)입니다. 한꺼번에 쉬고, 학생은 각자 돌아옵니다. 특강은 휴강·복귀 대상이 아니며, 기간 중에도 자기 날짜 구간에서 수업합니다.
 - **마지막 휴강일**: 휴강 반에서 빠진 학생 중 가장 먼저 끝나는 임시 배정의 마지막 날입니다. 빠진 학생이 없거나 그날이 기간 끝 이후면 기간 마지막 날입니다. 저장값은 `class_resume_dates`입니다. (`lastSuspendedDay`)
   - 빠진 학생은 그 반에서 임시 배정된 학생과, 기간 중 그 반을 정규로 다니는 임시 배정 학생입니다.
 - **복귀일**: 휴강 반이 다시 수업하는 날로, 마지막 휴강일 다음 날입니다. 반 목록, 반 개요, 오늘 화면, 기간 상세가 모두 이 값을 씁니다. (`resumeDate`)

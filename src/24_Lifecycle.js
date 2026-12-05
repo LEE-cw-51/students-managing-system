@@ -21,14 +21,31 @@ LMS.createLifecycle = function (ctx) {
     return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  /** Whether the text mentions the student by id (not as a prefix of a longer id) or by name. */
-  function mentioner(student) {
-    var idRe = new RegExp(escapeRegExp(LMS.toStr(student.student_id)) + '(?!\\d)');
-    var name = LMS.toStr(student.name);
-    return function (value) {
-      var text = typeof value === 'string' ? value : JSON.stringify(value === undefined ? '' : value);
-      return idRe.test(text) || (!!name && text.indexOf(name) !== -1);
-    };
+  /**
+   * Whether free text / JSON mentions the student by stable id only (not as a prefix of a longer id).
+   * Name substring matching is avoided: common names would false-positive unrelated AI history.
+   */
+  function mentionsStudentId(studentId, value) {
+    var idRe = new RegExp(escapeRegExp(LMS.toStr(studentId)) + '(?!\\d)');
+    var text = typeof value === 'string' ? value : JSON.stringify(value === undefined ? '' : value);
+    return idRe.test(text);
+  }
+
+  /** Whether a proposal's structured calls/target reference the student id. */
+  function proposalTouchesStudent(proposal, studentId) {
+    var sid = LMS.toStr(studentId);
+    if (mentionsStudentId(sid, proposal.summary) || mentionsStudentId(sid, proposal.result)) return true;
+    var calls = Array.isArray(proposal.calls) ? proposal.calls : [];
+    for (var i = 0; i < calls.length; i++) {
+      var c = calls[i] || {};
+      var args = c.args || {};
+      if (LMS.toStr(args.student_id) === sid) return true;
+      if (Array.isArray(args.student_ids) && args.student_ids.some(function (id) { return LMS.toStr(id) === sid; })) return true;
+      var target = c.target || {};
+      if (LMS.toStr(target.student_id) === sid) return true;
+      if (mentionsStudentId(sid, args) || mentionsStudentId(sid, target)) return true;
+    }
+    return false;
   }
 
   /**
@@ -56,7 +73,6 @@ LMS.createLifecycle = function (ctx) {
     if (LMS.toStr(data.confirm_name) !== LMS.toStr(student.name)) {
       throw new Error('학생 이름이 일치하지 않아 완전 파기하지 않았습니다.');
     }
-    var mentions = mentioner(student);
     var mine = function (row) { return LMS.toStr(row.student_id) === sid; };
     var removed = {};
 
@@ -84,21 +100,30 @@ LMS.createLifecycle = function (ctx) {
     removed.MonthlyReports = removeRows('MonthlyReports', mine);
     removed.MakeupSessions = removeRows('MakeupSessions', mine);
 
-    // AI assistant history: proposals that touch the student, the messages that mention them, and
-    // chat titles that carry the name.
+    // AI assistant history: proposals/messages that reference the student_id (structured or text),
+    // and conversations that held those messages (so the paired user turn is cleared too).
     var droppedProposals = {};
+    var droppedConvs = {};
     removed.AgentProposals = removeRows('AgentProposals', function (p) {
-      var hit = mentions([p.summary, p.calls, p.result]);
-      if (hit) droppedProposals[LMS.toStr(p.proposal_id)] = true;
+      var hit = proposalTouchesStudent(p, sid);
+      if (hit) {
+        droppedProposals[LMS.toStr(p.proposal_id)] = true;
+        if (LMS.toStr(p.conversation_id)) droppedConvs[LMS.toStr(p.conversation_id)] = true;
+      }
       return hit;
     });
     removed.AgentMessages = removeRows('AgentMessages', function (m) {
-      return mentions(LMS.toStr(m.content)) || (LMS.toStr(m.proposal_id) && droppedProposals[LMS.toStr(m.proposal_id)] === true);
+      var hit = mentionsStudentId(sid, LMS.toStr(m.content))
+        || (LMS.toStr(m.proposal_id) && droppedProposals[LMS.toStr(m.proposal_id)] === true)
+        || (LMS.toStr(m.conversation_id) && droppedConvs[LMS.toStr(m.conversation_id)] === true);
+      if (hit && LMS.toStr(m.conversation_id)) droppedConvs[LMS.toStr(m.conversation_id)] = true;
+      return hit;
     });
     var convs = table('AgentConversations');
     var retitled = 0;
     convs.forEach(function (c) {
-      if (mentions(LMS.toStr(c.title))) {
+      var cid = LMS.toStr(c.conversation_id);
+      if (droppedConvs[cid] || mentionsStudentId(sid, LMS.toStr(c.title))) {
         c.title = '(삭제된 대화 제목)';
         retitled += 1;
       }

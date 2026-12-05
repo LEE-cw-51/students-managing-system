@@ -50,6 +50,8 @@ LMS.createShell = function (ctx) {
             grade: LMS.toStr(c.grade),
             status: LMS.toStr(c.status),
             class_type: LMS.toStr(c.class_type) || '정규',
+            start_date: LMS.toStr(c.start_date),
+            end_date: LMS.toStr(c.end_date),
             schedule_label: LMS.scheduleLabel(LMS.classSchedule(c))
           };
         })

@@ -40,18 +40,19 @@ export async function POST(req) {
     clientTurnId: /^[\w-]{1,64}$/.test(clientTurnId) ? clientTurnId : ''
   };
   const run = serviceFor(session, req);
-  // Which feature sent data to the AI, not what was sent.
-  await recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.AI_SEND_AGENT, target: '' }]);
-  if (body.stream === true) return streamTurn(turn, run, req.signal);
+  const noteAiSend = () => recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.AI_SEND_AGENT, target: '' }]);
+  if (body.stream === true) return streamTurn(turn, run, req.signal, noteAiSend);
   try {
     const data = await runAgentTurn(turn, run);
+    // Record only after the turn actually reached the model (not on rate-limit/abort before send).
+    await noteAiSend();
     return NextResponse.json({ ok: true, data });
   } catch (e) {
     return errorResponse(e);
   }
 }
 
-function streamTurn(turn, run, requestSignal) {
+function streamTurn(turn, run, requestSignal, noteAiSend) {
   const encoder = new TextEncoder();
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -71,6 +72,7 @@ function streamTurn(turn, run, requestSignal) {
     };
     try {
       const data = await runAgentTurn(turn, run, { onEvent: send, signal: controller.signal });
+      if (noteAiSend) await noteAiSend().catch(() => {});
       send({ type: 'done', data });
     } catch (e) {
       if (!controller.signal.aborted) {

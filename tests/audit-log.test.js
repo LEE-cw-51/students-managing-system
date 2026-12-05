@@ -193,13 +193,23 @@ describe('audit rows from routes', () => {
     assert.ok(!JSON.stringify(found).includes(NAME));
   });
 
-  it('an AI send is recorded as the feature, never the payload', async () => {
+  it('an AI class-plan send is not recorded when the model was not used or the call failed', async () => {
     const { POST } = await import('../app/api/generateClassPlanAi/route.js');
     signIn(b);
+    // Unknown class fails before any send; must not leave a premature AI send row.
     await POST(post('/api/generateClassPlanAi', { class_id: 'CLS_000404', month: '2026-09' }));
-    const found = (await rowsOf(b.wid)).find((r) => r.action === 'ai.send.class_plan');
-    assert.ok(found, 'class plan AI send recorded');
-    assert.equal(found.target, 'CLS_000404');
+    assert.ok(!(await rowsOf(b.wid)).some((r) => r.action === 'ai.send.class_plan'));
+  });
+
+  it('hashIp skips hashing when AUTH_SECRET is unset', () => {
+    const prev = process.env.AUTH_SECRET;
+    try {
+      delete process.env.AUTH_SECRET;
+      assert.equal(hashIp(ip), '');
+    } finally {
+      process.env.AUTH_SECRET = prev;
+    }
+    assert.equal(hashIp(ip).length, 32);
   });
 
   it('admin account actions are recorded through adminRoute', async () => {
