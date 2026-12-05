@@ -33,9 +33,10 @@ function ClassTags({ c }) {
   return (
     <>
       {c.class_type === '특강' ? <span className="tag" title="단기 특강 · 정규 반과 병행">특강</span> : null}
+      {c.class_type === '시험대비' ? <span className="tag amber">시험대비</span> : null}
       {c.grade ? <span className="tag muted">{c.grade}</span> : null}
       {c.status !== '운영' ? <span className="tag muted">{c.status}</span> : null}
-      {c.class_type === '특강' && c.start_date && c.end_date ? (
+      {(c.class_type === '특강' || c.class_type === '시험대비') && c.start_date && c.end_date ? (
         <span className="tag muted">{shortDate(c.start_date)}~{shortDate(c.end_date)}</span>
       ) : null}
       <ExamTag exam={c.exam} />
@@ -44,7 +45,11 @@ function ClassTags({ c }) {
 }
 
 const isSuspended = (c) => !!(c.exam && c.exam.period && c.exam.kind === 'suspended');
-const specialEnded = (c, today) => c.class_type === '특강' && c.end_date && c.end_date < today;
+const datedEnded = (c, today) => {
+  if (c.class_type !== '특강' && c.class_type !== '시험대비') return false;
+  const end = c.end_date || (c.exam && c.exam.period && c.exam.period.end_date) || '';
+  return !!(end && end < today);
+};
 
 const SORT = {
   name: (c) => c.class_name,
@@ -104,6 +109,8 @@ function ClassCards({ rows, today }) {
   );
 }
 
+const KIND_LABEL = { 정규: '정규', 특강: '특강', 시험대비: '시험대비' };
+
 export default function ClassesPage() {
   return (
     <Suspense fallback={<PageSkeleton />}>
@@ -119,59 +126,59 @@ function ClassesView() {
   const [status, setStatus] = useUrlState('status', '운영');
   const [exam, setExam] = useUrlState('exam', '');
   const examOnly = exam === '1';
-  const special = kind === '특강';
+  const dated = kind === '특강' || kind === '시험대비';
   const [creating, setCreating] = useState(false);
-  const state = useApi(() => api('getClassList', { class_type: special ? '특강' : '정규' }), [kind]);
+  const state = useApi(() => api('getClassList', { class_type: kind === '특강' ? '특강' : kind === '시험대비' ? '시험대비' : '정규' }), [kind]);
 
-  const ofKind = (search.classes || []).filter((c) => (c.class_type || '정규') === (special ? '특강' : '정규'));
-  const activeSpecial = (c) => !specialEnded(c, today);
+  const ofKind = (search.classes || []).filter((c) => (c.class_type || '정규') === kind);
+  const activeDated = (c) => !datedEnded(c, today);
   const count = (s) => {
-    if (!special) return ofKind.filter((c) => c.status === s).length;
-    if (s === '운영') return ofKind.filter((c) => c.status === '운영' && activeSpecial(c)).length;
-    if (s === '종료') return ofKind.filter((c) => c.status === '종료' || specialEnded(c, today)).length;
+    if (!dated) return ofKind.filter((c) => c.status === s).length;
+    if (s === '운영') return ofKind.filter((c) => c.status === '운영' && activeDated(c)).length;
+    if (s === '종료') return ofKind.filter((c) => c.status === '종료' || datedEnded(c, today)).length;
     return ofKind.length;
   };
   const students = (search.students || []).filter((s) => s.status === '재원' && (s.class_ids || []).length).length;
 
   const byStatus = (state.data || []).filter((c) => {
-    if (!special) return !status || c.status === status;
-    if (status === '운영') return c.status === '운영' && activeSpecial(c);
-    if (status === '종료') return c.status === '종료' || specialEnded(c, today);
+    if (!dated) return !status || c.status === status;
+    if (status === '운영') return c.status === '운영' && activeDated(c);
+    if (status === '종료') return c.status === '종료' || datedEnded(c, today);
     return true;
   });
-  const rows = examOnly && !special ? byStatus.filter(isSuspended) : byStatus;
+  const rows = examOnly && kind === '정규' ? byStatus.filter(isSuspended) : byStatus;
   const suspendedCount = byStatus.filter(isSuspended).length;
+  const kindNoun = KIND_LABEL[kind] || '반';
 
   return (
     <div className="classes-page">
       <PageHeader
         title="반"
-        sub={special
-          ? `진행 중 특강 ${count('운영')}개`
+        sub={dated
+          ? `진행 중 ${kindNoun} ${count('운영')}개`
           : `운영 ${count('운영')}개 · 학생 ${students}명`}
         actions={<button type="button" className="btn" onClick={() => setCreating(true)}>반 등록</button>}
       />
       <div className="cls-filters">
         <div className="segmented" role="group" aria-label="반 종류">
-          {[['정규', '정규'], ['특강', '특강']].map(([v, label]) => (
+          {[['정규', '정규'], ['특강', '특강'], ['시험대비', '시험대비']].map(([v, label]) => (
             <button key={v} type="button" aria-pressed={kind === v} onClick={() => { setKind(v); setExam(''); }}>
               {label}
             </button>
           ))}
         </div>
         <div className="segmented" role="group" aria-label="운영 상태">
-          {[['운영', special ? '진행 중' : '운영 중', count('운영')], ['종료', special ? '지난·종료' : '종료', count('종료')], ['', '전체']].map(([v, label, n]) => (
+          {[['운영', dated ? '진행 중' : '운영 중', count('운영')], ['종료', dated ? '지난·종료' : '종료', count('종료')], ['', '전체']].map(([v, label, n]) => (
             <button key={label} type="button" aria-pressed={status === v} onClick={() => setStatus(v)}>
               {label}{n !== undefined ? <span className="cls-count"> {n}</span> : null}
             </button>
           ))}
         </div>
-        {!special ? (
+        {kind === '정규' ? (
           <button type="button" className={'btn sm ' + (examOnly ? '' : 'secondary')} aria-pressed={examOnly} onClick={() => setExam(examOnly ? '' : '1')}>
             시험대비 휴강만{state.data ? ` (${suspendedCount})` : ''}
           </button>
         ) : null}
-        <Link className="cls-exam-link" href="/exams?tab=periods">시험대비 반 편성은 시험 탭 →</Link>
       </div>
       <Async state={state}>
         {() => rows.length ? (
@@ -185,12 +192,16 @@ function ClassesView() {
               <EmptyState title="시험대비 휴강 중인 반이 없습니다">‘시험대비 휴강만’을 끄면 모든 반이 보입니다.</EmptyState>
             ) : (
               <EmptyState title={status === '종료'
-                ? (special ? '지난·종료된 특강이 없습니다' : '종료된 반이 없습니다')
-                : (special ? '등록된 특강이 없습니다' : '등록된 반이 없습니다')}
-                action={status !== '종료' ? <button type="button" className="btn" onClick={() => setCreating(true)}>{special ? '첫 특강 등록하기' : '첫 반 등록하기'}</button> : null}>
-                {special
+                ? (dated ? `지난·종료된 ${kindNoun}이 없습니다` : '종료된 반이 없습니다')
+                : (dated ? `등록된 ${kindNoun}이 없습니다` : '등록된 반이 없습니다')}
+                action={status !== '종료' ? <button type="button" className="btn" onClick={() => setCreating(true)}>
+                  {kind === '특강' ? '첫 특강 등록하기' : kind === '시험대비' ? '첫 시험대비 반 등록하기' : '첫 반 등록하기'}
+                </button> : null}>
+                {kind === '특강'
                   ? '특강은 날짜 구간과 요일을 정하고, 정규 반과 병행으로 학생을 배정합니다.'
-                  : '반을 등록하고 학생을 배정하면 수업 기록을 시작할 수 있습니다.'}
+                  : kind === '시험대비'
+                    ? '시험대비 반은 기간과 요일을 정한 뒤, 반 상세에서 재원생을 임시 편성합니다.'
+                    : '반을 등록하고 학생을 배정하면 수업 기록을 시작할 수 있습니다.'}
               </EmptyState>
             )}
           </div>
@@ -198,7 +209,7 @@ function ClassesView() {
       </Async>
       {creating ? (
         <ClassForm
-          initial={special ? { class_type: '특강' } : undefined}
+          initial={kind === '특강' ? { class_type: '특강' } : kind === '시험대비' ? { class_type: '시험대비' } : undefined}
           onClose={() => setCreating(false)}
           onSaved={(row) => router.push(`/classes/${row.class_id}`)}
         />

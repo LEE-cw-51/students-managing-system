@@ -46,9 +46,41 @@ LMS.createClasses = function (ctx) {
   }
 
   function createClass(data) {
+    data = data || {};
+    // Compat/agent may pin exam_period_id without dates; fill from the period before validate.
+    if (LMS.toStr(data.class_type) === '시험대비' && LMS.toStr(data.exam_period_id) &&
+        (!LMS.isIsoDate(data.start_date) || !LMS.isIsoDate(data.end_date))) {
+      if (!ctx.examPeriods || !ctx.examPeriods.find) throw new Error('시험대비 기간을 연결할 수 없습니다.');
+      var pin = ctx.examPeriods.find(data.exam_period_id);
+      if (!pin) throw new Error('시험대비 기간을 찾을 수 없습니다.');
+      data = Object.assign({}, data, {
+        start_date: LMS.toStr(data.start_date) || pin.start_date,
+        end_date: LMS.toStr(data.end_date) || pin.end_date
+      });
+    }
     var input = LMS.validateClassInput(data, false);
     delete input.schedule_from_legacy;
     if (input.curriculum) input.curriculum = LMS.normalizeCurriculum(input.curriculum, newUnitId_);
+    // 시험대비: pin an existing period (compat/agent) or findOrCreate from the class date range.
+    if (LMS.toStr(input.class_type) === '시험대비') {
+      if (!ctx.examPeriods || !ctx.examPeriods.findOrCreateForDates) {
+        throw new Error('시험대비 기간을 연결할 수 없습니다.');
+      }
+      var pinned = LMS.toStr(data.exam_period_id);
+      if (pinned) {
+        if (!ctx.examPeriods.find || !ctx.examPeriods.find(pinned)) {
+          throw new Error('시험대비 기간을 찾을 수 없습니다.');
+        }
+        input.exam_period_id = pinned;
+      } else {
+        var period = ctx.examPeriods.findOrCreateForDates(input.start_date, input.end_date, {
+          school_year: input.school_year,
+          semester: input.semester,
+          exam_type: LMS.toStr(data.exam_type)
+        });
+        input.exam_period_id = LMS.toStr(period.exam_period_id);
+      }
+    }
     var id = ctx.nextIds('CLS', 1)[0];
     var ts = ctx.now();
     var row = Object.assign({}, input, {
@@ -80,6 +112,33 @@ LMS.createClasses = function (ctx) {
       }
     }
     delete input.schedule_from_legacy;
+    var prevType = LMS.toStr(row.class_type) || '정규';
+    var nextType = LMS.toStr(input.class_type) || prevType;
+    if (prevType === '시험대비' && nextType !== '시험대비') {
+      throw new Error('시험대비 반의 종류는 바꿀 수 없습니다.');
+    }
+    var linkedPeriod = null;
+    if (nextType === '시험대비') {
+      var rangeStart = LMS.toStr(input.start_date) || LMS.toStr(row.start_date);
+      var rangeEnd = LMS.toStr(input.end_date) || LMS.toStr(row.end_date);
+      if (!LMS.isIsoDate(rangeStart) || !LMS.isIsoDate(rangeEnd)) {
+        throw new Error('시험대비 시작일과 종료일을 입력해 주세요.');
+      }
+      if (!ctx.examPeriods || !ctx.examPeriods.findOrCreateForDates) {
+        throw new Error('시험대비 기간을 연결할 수 없습니다.');
+      }
+      linkedPeriod = ctx.examPeriods.findOrCreateForDates(rangeStart, rangeEnd, {
+        school_year: Object.prototype.hasOwnProperty.call(input, 'school_year') ? input.school_year : row.school_year,
+        semester: Object.prototype.hasOwnProperty.call(input, 'semester') ? input.semester : row.semester,
+        exam_type: LMS.toStr(data.exam_type)
+      });
+      input.exam_period_id = LMS.toStr(linkedPeriod.exam_period_id);
+      input.start_date = rangeStart;
+      input.end_date = rangeEnd;
+      input.class_type = '시험대비';
+    } else if (Object.prototype.hasOwnProperty.call(input, 'class_type')) {
+      input.exam_period_id = '';
+    }
     var closing = input.status === '종료' && LMS.toStr(row.status) !== '종료';
     var prevTextbook = LMS.toStr(row.textbook);
     var prevHistory = row.textbook_history;
@@ -98,6 +157,9 @@ LMS.createClasses = function (ctx) {
     }
     row.updated_at = ctx.now();
     saveTable('Classes', rows);
+    if (nextType === '시험대비' && linkedPeriod && assignments.clampTempToClass) {
+      assignments.clampTempToClass(row, linkedPeriod);
+    }
     if (closing && LMS.toStr(row.class_type) !== '시험대비') assignments.endForClassClose(row.class_id);
     return row;
   }
@@ -123,7 +185,7 @@ LMS.createClasses = function (ctx) {
     var source = rels.some(function (r) {
       return LMS.toStr(r.status) === '임시' && LMS.toStr(r.source_class_id) === cid && !mine(r);
     });
-    if (source) throw new Error('시험대비 편성의 원래 반으로 쓰이는 반은 삭제할 수 없습니다. 시험대비 기간에서 먼저 배정을 바꿔 주세요.');
+    if (source) throw new Error('시험대비 편성의 원래 반으로 쓰이는 반은 삭제할 수 없습니다. 시험대비 반에서 먼저 배정을 바꿔 주세요.');
     var changes = rels.filter(function (r) { return mine(r) && LMS.toStr(r.status) !== '임시'; }).map(function (r) {
       return { student_id: r.student_id, start: LMS.toStr(r.start_date), end: LMS.toStr(r.end_date) };
     });

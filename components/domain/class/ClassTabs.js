@@ -12,6 +12,7 @@ import { useBoot } from '@/components/shell/AppShell';
 import ClassChangeDialog, { openRegularClasses } from '@/components/domain/student/ClassChangeDialog';
 import { api, useApi } from '@/lib/client-api';
 import { addDays, dateRange, formatDate, percent, points as pointsLabel, relativeDay, score, shortDate, timeSpan } from '@/lib/format';
+import { studentEndDate } from '@/lib/exam-planner';
 import RangePicker, { RANGES } from '@/components/ui/RangePicker';
 
 function textbookLine(cls) {
@@ -28,10 +29,15 @@ function ExamNotice({ exam }) {
   if (!exam || !exam.period) return null;
   const p = exam.period;
   const range = `${shortDate(p.start_date)} ~ ${shortDate(p.end_date)}`;
-  if (exam.kind === 'suspended') return <div className="notice-bar">시험대비 기간({p.title}, {range})이라 이 반은 휴강 중입니다. 학생들은 시험대비 반에서 수업하고, 시험이 끝난 학생부터 돌아옵니다({exam.resume_date ? `첫 복귀 ${shortDate(exam.resume_date)}` : '기간이 끝나면 복귀'}).</div>;
-  if (exam.kind === 'upcoming') return <div className="notice-bar">{p.title} 시험대비 기간({range})이 시작되면 휴강하고, 시험이 끝난 학생부터 돌아와 수업합니다{exam.resume_date ? `(첫 복귀 ${shortDate(exam.resume_date)})` : ''}.</div>;
-  if (exam.kind === 'exam_class') return <div className="notice-bar">{p.title} 시험대비 반입니다 ({range}). 기간이 끝나면 학생들은 원래 반으로 돌아갑니다.</div>;
+  if (exam.kind === 'suspended') return <div className="notice-bar">시험대비 반으로 임시 이동 중이라 이 반은 휴강입니다 ({p.title}, {range}). 시험이 끝난 학생부터 돌아옵니다({exam.resume_date ? `첫 복귀 ${shortDate(exam.resume_date)}` : '기간이 끝나면 복귀'}).</div>;
+  if (exam.kind === 'upcoming') return <div className="notice-bar">{p.title} ({range})이 시작되면 시험대비 반으로 임시 이동·휴강하고, 시험이 끝난 학생부터 돌아와 수업합니다{exam.resume_date ? `(첫 복귀 ${shortDate(exam.resume_date)})` : ''}.</div>;
+  if (exam.kind === 'exam_class') return <div className="notice-bar">시험대비 반입니다 ({range}). 끝나면 학생들은 원래 반으로 돌아갑니다.</div>;
   return null;
+}
+
+function schoolKey(school, grade) {
+  const s = String(school || '').replace(/\s+/g, '').replace(/학교$/, '');
+  return s ? `${s}|${String(grade || '')}` : '';
 }
 
 // ---------------------------------------------------------------- 개요
@@ -570,7 +576,7 @@ function BulkMoveBar({ classId, className, ids, onDone, onClear }) {
   );
 }
 
-function MemberRows({ rows, selectable, selected, onToggle, onChange }) {
+function MemberRows({ rows, selectable, selected, onToggle, onChange, examMode, onReturn, onRemoveTemp }) {
   return rows.map((r) => {
     const regular = r.assignment_type !== '임시';
     return (
@@ -583,55 +589,292 @@ function MemberRows({ rows, selectable, selected, onToggle, onChange }) {
         <td className="primary"><Link href={`/students/${r.student_id}`}>{r.name}</Link>
           {r.other_classes && r.other_classes.length ? <div className="muted">함께 다니는 반: {r.other_classes.join(', ')}</div> : null}</td>
         <td data-label="학교 · 학년">{[r.school, r.grade].filter(Boolean).join(' · ') || '-'}</td>
-        <td data-label="학부모">{r.parent_phone || '-'}</td>
-        <td data-label="시작일">{r.start_date || '-'}</td>
+        {examMode ? null : <td data-label="학부모">{r.parent_phone || '-'}</td>}
+        {examMode ? (
+          <td data-label="편성">
+            {r.end_date ? `~${shortDate(r.end_date)}까지` : '-'}
+            {r.source_class_name ? <span className="muted"> · 원래 반 {r.source_class_name}</span> : <span className="muted"> · 원래 반 없음</span>}
+          </td>
+        ) : (
+          <td data-label="시작일">{r.start_date || '-'}</td>
+        )}
         <td data-label="구분">
-          {r.assignment_type === '임시' ? <span className="tag amber">임시 ← {r.source_class_name}</span> : <span className="tag muted">정규</span>}
-          {r.away ? <span className="tag amber" style={{ marginLeft: 4 }}>{r.away.class_name} 수업 중</span> : null}
+          {r.assignment_type === '임시' ? <span className="tag amber">임시</span> : <span className="tag muted">정규</span>}
+          {r.away ? <span className="tag amber" style={{ marginLeft: 4 }} title="시험대비 반으로 임시 이동">{r.away.class_name} 수업 중</span> : null}
           {r.student_status === '휴원' ? <span className="tag muted" style={{ marginLeft: 4 }}>휴원 · 수업 기록 명단 제외</span> : null}
         </td>
-        <td>{regular ? <button type="button" className="btn ghost sm" onClick={() => onChange(r)}>반 변경</button> : <span className="hint">시험 화면에서 변경</span>}</td>
+        <td>
+          {examMode && !regular ? (
+            <span className="cluster">
+              <button type="button" className="btn ghost sm" onClick={() => onReturn(r)}>복귀일 변경</button>
+              <button type="button" className="btn ghost sm danger-text" onClick={() => onRemoveTemp(r)}>빼기</button>
+            </span>
+          ) : regular ? (
+            <button type="button" className="btn ghost sm" onClick={() => onChange(r)}>반 변경</button>
+          ) : (
+            <span className="hint">임시 편성</span>
+          )}
+        </td>
       </tr>
     );
   });
 }
 
+function TempAssignModal({ classId, members, onClose, onDone }) {
+  const boot = useBoot();
+  const toast = useToast();
+  const period = members.period || {};
+  const classRange = { start_date: members.class_start_date || period.start_date, end_date: members.class_end_date || period.end_date };
+  const inClass = new Set([...members.current, ...members.upcoming].map((m) => m.student_id));
+  const candidates = (boot.search.students || []).filter((s) => s.status === '재원' && !inClass.has(s.id))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  const [filter, setFilter] = useState('');
+  const [start, setStart] = useState(classRange.start_date || boot.today);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const visible = candidates.filter((s) => !filter || s.name.includes(filter) || (s.school || '').includes(filter));
+  const sel = useSelection(visible.map((s) => s.id));
+  const picked = candidates.filter((s) => sel.selected.has(s.id));
+  const examDates = members.exam_dates || {};
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!picked.length) return setError('학생을 선택해 주세요.');
+    setSaving(true);
+    setError('');
+    try {
+      // End dates default server-side (school exam last day / class end).
+      const students = picked.map((s) => ({ student_id: s.id, start_date: start }));
+      const res = await api('addTempAssignments', { class_id: classId, students });
+      toast(`${res.count}명을 임시 편성했습니다.`);
+      onDone();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title="임시 편성" onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        <p className="hint">재원생을 넣고, 학교 시험 마지막 날(없으면 반 종료일)까지 수업한 뒤 원래 반으로 돌아갑니다. 원래 반은 자동으로 잡힙니다.</p>
+        <Field label="학생 찾기">{(id) => <input id={id} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="이름 또는 학교" />}</Field>
+        <div className="split">
+          <label className="check-label"><SelectAllCheckbox sel={sel} label="검색 결과 전체 선택" /> 검색 결과 전체 선택</label>
+          <span className="muted" aria-live="polite">{picked.length}명 선택됨</span>
+        </div>
+        <div className="table-wrap" style={{ maxHeight: 240, overflow: 'auto' }}>
+          <table className="data-table">
+            <tbody>
+              {visible.length ? visible.map((s) => {
+                const exam = examDates[schoolKey(s.school, s.grade)] || '';
+                const end = studentEndDate({ exam_date: exam }, classRange);
+                return (
+                  <tr key={s.id} className="clickable" onClick={() => sel.toggle(s.id)} aria-selected={sel.selected.has(s.id)}
+                    style={sel.selected.has(s.id) ? { background: 'var(--accent-soft)' } : undefined}>
+                    <td className="check-col"><input type="checkbox" checked={sel.selected.has(s.id)} onChange={() => sel.toggle(s.id)} onClick={(e) => e.stopPropagation()} aria-label={`${s.name} 선택`} /></td>
+                    <td>
+                      <strong>{s.name}</strong> <span className="muted">{s.grade} · {s.school || '학교 미입력'}</span>
+                      <div className="muted">{(s.classes || []).length ? s.classes.join(', ') : '미배정'}{end ? ` · ~${shortDate(end)}까지` : ''}</div>
+                    </td>
+                  </tr>
+                );
+              }) : <tr><td className="muted">편성할 수 있는 재원생이 없습니다.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <Field label="시작일">{(id) => (
+          <input id={id} type="date" min={classRange.start_date} max={classRange.end_date} value={start}
+            onChange={(e) => setStart(e.target.value)} />
+        )}</Field>
+        {error ? <div className="error-box prewrap" role="alert">{error}</div> : null}
+        <div className="form-actions">
+          <button type="button" className="btn secondary" onClick={onClose}>취소</button>
+          <button type="submit" className="btn" disabled={saving}>{saving ? '저장 중…' : picked.length > 1 ? `${picked.length}명 넣기` : '넣기'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ReturnDateModal({ member, period, classRange, onClose, onDone }) {
+  const { today } = useBoot();
+  const toast = useToast();
+  const max = (() => {
+    let m = period?.end_date || member.end_date || '';
+    if (classRange?.end_date && (!m || classRange.end_date < m)) m = classRange.end_date;
+    return m;
+  })();
+  const [date, setDate] = useState(() => {
+    if (today < member.start_date) return member.start_date;
+    if (member.end_date && today > member.end_date) return member.end_date;
+    if (max && today > max) return max;
+    return today;
+  });
+  const [error, setError] = useState('');
+  const submit = async (e) => {
+    e.preventDefault();
+    try {
+      await api('endTempAssignment', member.rel_id, date);
+      toast(member.source_class_name
+        ? `${member.name} 학생은 ${shortDate(date)}까지 시험대비 수업 후 원래 반으로 돌아갑니다.`
+        : `${member.name} 학생은 ${shortDate(date)}까지 시험대비 수업을 듣습니다.`);
+      onDone();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  return (
+    <Modal title={`${member.name} 복귀일 변경`} onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        <Field label="시험대비 반 마지막 수업일" hint={member.source_class_name ? `다음 날부터 ${member.source_class_name} 명단으로 돌아갑니다.` : '다음 날부터 시험대비 수업이 끝납니다.'}>
+          {(id) => <input id={id} type="date" min={member.start_date} max={max} value={date} onChange={(e) => setDate(e.target.value)} />}
+        </Field>
+        {error ? <div className="error-box" role="alert">{error}</div> : null}
+        <div className="form-actions">
+          <button type="button" className="btn secondary" onClick={onClose}>취소</button>
+          <button type="submit" className="btn">저장</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function SuspendClassesSection({ members, onChanged }) {
+  const boot = useBoot();
+  const toast = useToast();
+  const periodId = members.exam_period_id || (members.period && members.period.exam_period_id);
+  const regular = (boot.search.classes || []).filter((c) => c.status === '운영' && (c.class_type || '정규') === '정규');
+  const [ids, setIds] = useState(() => new Set((members.suspended || []).map((s) => s.class_id)));
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    setIds(new Set((members.suspended || []).map((s) => s.class_id)));
+  }, [members.suspended]);
+  if (!periodId) return null;
+  const toggle = (id) => setIds((set) => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api('setPeriodSuspendedClasses', periodId, Array.from(ids));
+      toast('쉬는 정규 반을 저장했습니다.');
+      setEditing(false);
+      onChanged();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const selected = regular.filter((c) => ids.has(c.id));
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3>쉬는 정규 반</h3>
+        {editing ? (
+          <span className="cluster">
+            <button type="button" className="btn secondary sm" onClick={() => { setEditing(false); setIds(new Set((members.suspended || []).map((s) => s.class_id))); }}>취소</button>
+            <button type="button" className="btn sm" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+          </span>
+        ) : (
+          <button type="button" className="btn secondary sm" onClick={() => setEditing(true)}>설정</button>
+        )}
+      </div>
+      <p className="hint">이 기간 동안 쉬는 정규 반입니다. 학생은 시험대비 반에서 수업하고, 시험이 끝나면 돌아옵니다.</p>
+      {editing ? (
+        <div className="roster-chips">
+          {regular.map((c) => (
+            <button key={c.id} type="button" className={'tag ' + (ids.has(c.id) ? 'amber' : 'muted')} style={{ padding: '6px 10px' }}
+              aria-pressed={ids.has(c.id)} onClick={() => toggle(c.id)}>
+              {ids.has(c.id) ? '✓ ' : ''}{c.name}
+            </button>
+          ))}
+          {!regular.length ? <span className="muted">운영 중인 정규 반이 없습니다.</span> : null}
+        </div>
+      ) : selected.length ? (
+        <div className="roster-chips">
+          {selected.map((c) => <span key={c.id} className="tag amber">{c.name}</span>)}
+        </div>
+      ) : (
+        <span className="muted">아직 고른 휴강 반이 없습니다.</span>
+      )}
+    </section>
+  );
+}
+
 export function StudentsTab({ classId, onChanged }) {
+  const toast = useToast();
   const state = useApi(() => api('getClassMembers', classId), [classId]);
   const [assigning, setAssigning] = useState(false);
   const [changing, setChanging] = useState(null);
+  const [returning, setReturning] = useState(null);
   const [showPast, setShowPast] = useState(false);
+  const examMode = state.data && state.data.class_type === '시험대비';
   const regularIds = state.data ? state.data.current.filter((r) => r.assignment_type !== '임시').map((r) => r.student_id) : [];
   const sel = useSelection(regularIds);
-  const done = () => { setAssigning(false); setChanging(null); sel.clear(); state.reload(); onChanged(); };
+  const done = () => { setAssigning(false); setChanging(null); setReturning(null); sel.clear(); state.reload(); onChanged(); };
+  const removeTemp = async (r) => {
+    try {
+      await api('removeTempAssignment', r.rel_id);
+      toast(`${r.name} 학생을 뺐습니다.`);
+      done();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
   const head = (withCheck) => (
-    <thead><tr>{withCheck ? <th className="check-col"><SelectAllCheckbox sel={sel} label="정규 학생 전체 선택" /></th> : null}<th>이름</th><th>학교 · 학년</th><th>학부모 연락처</th><th>시작일</th><th>구분</th><th /></tr></thead>
+    <thead>
+      <tr>
+        {withCheck ? <th className="check-col"><SelectAllCheckbox sel={sel} label="정규 학생 전체 선택" /></th> : null}
+        <th>이름</th><th>학교 · 학년</th>
+        {examMode ? <th>편성</th> : <><th>학부모 연락처</th><th>시작일</th></>}
+        <th>구분</th><th />
+      </tr>
+    </thead>
   );
   return (
     <Async state={state}>
       {(m) => (
         <div className="stack">
           <div className="split">
-            <span className="muted">현재 {m.current.length}명{m.upcoming.length ? ` · 시작 예정 ${m.upcoming.length}명` : ''}{m.current.length ? ' · 체크해서 여러 명을 한 번에 옮기거나 반에서 뺄 수 있습니다' : ''}</span>
-            <button type="button" className="btn" onClick={() => setAssigning(true)}>학생 배정</button>
+            <span className="muted">
+              현재 {m.current.length}명
+              {m.upcoming.length ? ` · 시작 예정 ${m.upcoming.length}명` : ''}
+              {!examMode && m.current.length ? ' · 체크해서 여러 명을 한 번에 옮기거나 반에서 뺄 수 있습니다' : ''}
+              {examMode ? ' · 임시 편성 후 원래 반으로 돌아갑니다' : ''}
+            </span>
+            <button type="button" className="btn" onClick={() => setAssigning(true)}>
+              {examMode ? '임시 편성' : '학생 배정'}
+            </button>
           </div>
-          {sel.chosen.length ? <BulkMoveBar classId={classId} className={m.class_name} ids={sel.chosen} onDone={done} onClear={sel.clear} /> : null}
-          {regularIds.length ? <label className="check-label mobile-only"><SelectAllCheckbox sel={sel} label="정규 학생 전체 선택" /> 전체 선택</label> : null}
+          {!examMode && sel.chosen.length ? <BulkMoveBar classId={classId} className={m.class_name} ids={sel.chosen} onDone={done} onClear={sel.clear} /> : null}
+          {!examMode && regularIds.length ? <label className="check-label mobile-only"><SelectAllCheckbox sel={sel} label="정규 학생 전체 선택" /> 전체 선택</label> : null}
           {m.current.length ? (
             <div className="table-wrap">
               <table className="data-table stack-mobile">
-                {head(true)}
-                <tbody><MemberRows rows={m.current} selectable selected={sel.selected} onToggle={sel.toggle} onChange={setChanging} /></tbody>
+                {head(!examMode)}
+                <tbody>
+                  <MemberRows rows={m.current} selectable={!examMode} selected={sel.selected} onToggle={sel.toggle}
+                    onChange={setChanging} examMode={examMode} onReturn={setReturning} onRemoveTemp={removeTemp} />
+                </tbody>
               </table>
             </div>
-          ) : <div className="card"><EmptyState title="배정된 학생이 없습니다" action={<button type="button" className="btn" onClick={() => setAssigning(true)}>학생 배정</button>} /></div>}
+          ) : (
+            <div className="card">
+              <EmptyState title={examMode ? '임시 편성된 학생이 없습니다' : '배정된 학생이 없습니다'}
+                action={<button type="button" className="btn" onClick={() => setAssigning(true)}>{examMode ? '임시 편성' : '학생 배정'}</button>} />
+            </div>
+          )}
           {m.upcoming.length ? (
             <div>
               <h3 style={{ margin: '4px 0 8px' }}>시작 예정</h3>
               <div className="table-wrap">
                 <table className="data-table stack-mobile">
                   {head(false)}
-                  <tbody><MemberRows rows={m.upcoming} onChange={setChanging} /></tbody>
+                  <tbody>
+                    <MemberRows rows={m.upcoming} onChange={setChanging} examMode={examMode} onReturn={setReturning} onRemoveTemp={removeTemp} />
+                  </tbody>
                 </table>
               </div>
             </div>
@@ -659,7 +902,18 @@ export function StudentsTab({ classId, onChanged }) {
               ) : null}
             </div>
           ) : null}
-          {assigning ? <AssignModal classId={classId} members={m} onClose={() => setAssigning(false)} onDone={done} /> : null}
+          {examMode ? <SuspendClassesSection members={m} onChanged={done} /> : null}
+          {assigning && examMode ? <TempAssignModal classId={classId} members={m} onClose={() => setAssigning(false)} onDone={done} /> : null}
+          {assigning && !examMode ? <AssignModal classId={classId} members={m} onClose={() => setAssigning(false)} onDone={done} /> : null}
+          {returning ? (
+            <ReturnDateModal
+              member={returning}
+              period={m.period}
+              classRange={{ start_date: m.class_start_date, end_date: m.class_end_date }}
+              onClose={() => setReturning(null)}
+              onDone={done}
+            />
+          ) : null}
           {changing ? (
             <ClassChangeDialog studentId={changing.student_id} studentName={changing.name}
               rel={{ rel_id: changing.rel_id, class_id: classId, class_name: m.class_name || '이 반', start_date: changing.start_date, removable: changing.removable }}
