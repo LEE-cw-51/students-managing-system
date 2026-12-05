@@ -285,7 +285,8 @@ describe('runAgentTurn', () => {
     assert.deepEqual(ai.results[0].map((r) => [r.id, r.isError]), [['c1', false]]);
     assert.match(ai.results[0][0].content, new RegExp(hong.student_id));
     assert.match(ai.turns[0].system, /오늘: 2026-09-14/);
-    assert.equal(ai.turns[0].message, '홍길동 찾아줘');
+    // The model gets an alias, not the name (see tests/ai-alias.test.js); the stored chat keeps the real text.
+    assert.match(ai.turns[0].message, /^S\d+ 찾아줘$/);
     assert.deepEqual(ai.turns[0].history, []);
 
     const conv = api.getAgentConversation(out.conversation_id);

@@ -1,5 +1,7 @@
 import { handleMcpRequest } from '../../../lib/mcp-server.js';
 import { tokenRunner, unauthorizedResponse, verifyAccessToken } from '../../../lib/oauth.js';
+import { AUDIT_ACTIONS, auditContext } from '../../../lib/audit.js';
+import { recordAudit } from '../../../lib/store.js';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -30,6 +32,9 @@ export async function POST(req) {
   const auth = await authorize(req);
   if (!auth) return unauthorizedResponse(req);
   const p = auth.payload;
+  // Claude reads workspace data through tool calls: record that (which tool, never its arguments or results).
+  const called = await req.clone().json().then((m) => (m && m.method === 'tools/call' && m.params ? m.params.name : ''), () => '');
+  if (called) await recordAudit(p.wid, auditContext({ uid: p.uid }, req), [{ action: AUDIT_ACTIONS.AI_SEND_MCP, target: String(called) }]);
   return handleMcpRequest(req, {
     run: tokenRunner(p),
     authInfo: { token: auth.token, clientId: String(p.client_id || p.cid || ''), scopes: [], expiresAt: typeof p.exp === 'number' ? p.exp : undefined }

@@ -22,5 +22,6 @@ export async function POST(req) {
   if (password !== password2) return back(token, 'mismatch');
   const result = await acceptInviteAndSignIn(token, { password, name }, req.headers);
   if (!result.ok) return back(token, result.reason);
+  if (result.secondFactor) return new NextResponse(null, { status: 303, headers: { Location: '/login?step=2fa' } });
   return new NextResponse(null, { status: 303, headers: { Location: '/' } });
 }

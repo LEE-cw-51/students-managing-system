@@ -36,7 +36,7 @@ LMS.TABLES = {
     'weekday', 'start_time', 'end_time',     'textbook', 'textbook_history', 'current_progress',
     'class_homework', 'memo', 'status', 'created_at', 'updated_at',
     'schedule', 'class_type', 'exam_period_id', 'target_school', 'target_grade',
-    'curriculum', 'cancel_dates'
+    'curriculum', 'cancel_dates', 'start_date', 'end_date'
   ],
   StudentClasses: [
     'id', 'student_id', 'class_id', 'start_date', 'end_date',
@@ -123,11 +123,11 @@ LMS.GRADE_OPTIONS = [
 LMS.STUDENT_STATUS = ['재원', '휴원', '퇴원'];
 LMS.CLASS_STATUS = ['운영', '종료'];
 LMS.REL_STATUS = ['현재', '종료', '임시'];
-LMS.CLASS_TYPES = ['정규', '시험대비'];
+LMS.CLASS_TYPES = ['정규', '시험대비', '특강'];
 LMS.ASSIGNMENT_TYPES = ['정규', '임시'];
 LMS.EXAM_STATUS = ['준비', '진행', '종료', '취소'];
 LMS.SCHOOL_EXAM_TYPES = ['중간', '기말', '기타'];
-LMS.SCHEMA_VERSION = 7;
+LMS.SCHEMA_VERSION = 8;
 LMS.SCHEMA_META_KEY = 'SCHEMA';
 LMS.TEST_STATUS = ['미실시', '실시'];
 LMS.DIFFICULTY = ['상', '중', '하'];
@@ -165,7 +165,22 @@ LMS.DEFAULT_SETTINGS = {
   assignment_E: '59~51%',
   assignment_F: '50% 이하',
   allowed_emails: '',
-  mcp_write_mode: 'read_only'
+  mcp_write_mode: 'read_only',
+  // 실명 AI 전송: 'off'(기본)면 외부 AI로 가는 내용에서 학생 이름·학교를 별칭(S1…)으로 바꾼다.
+  real_name_ai: 'off',
+  // 'on'으로 바꾼 때(서버가 기록). 꺼지면 비운다.
+  real_name_ai_at: ''
+};
+
+/** True only when a Settings value (or the settings map) turns real-name AI sending on. */
+LMS.realNameAiOn = function (valueOrSettings) {
+  var v = valueOrSettings && typeof valueOrSettings === 'object' ? valueOrSettings.real_name_ai : valueOrSettings;
+  return LMS.toStr(v).toLowerCase() === 'on';
+};
+
+/** The alias an AI payload uses for the student at index i (0-based): S1, S2… */
+LMS.studentAlias = function (i) {
+  return 'S' + (i + 1);
 };
 /**
  * Claude connector write modes; the first is the default. Claude never approves or rejects:
@@ -542,16 +557,24 @@ LMS.classCancellationOn = function (cls, isoDate) {
 
 /**
  * Whether a class actually meets on the date: operating, has a slot that weekday,
- * exam classes only inside their period, regular classes not suspended by one.
+ * exam classes only inside their period, special courses only inside start/end,
+ * regular classes not suspended by an exam period.
  * An empty schedule means no meetings (unlike the legacy classMeetsOn).
  */
 LMS.classMeetsOnDate = function (cls, isoDate, examPeriods) {
   if (!cls || LMS.toStr(cls.status) !== '운영') return false;
   if (!LMS.classTimeOn(cls, isoDate)) return false;
   if (LMS.classCancellationOn(cls, isoDate)) return false;
-  if (LMS.toStr(cls.class_type) === '시험대비') {
+  var type = LMS.toStr(cls.class_type);
+  if (type === '시험대비') {
     var period = LMS.findById(examPeriods || [], 'exam_period_id', cls.exam_period_id);
     return LMS.examPeriodCovers(period, isoDate);
+  }
+  if (type === '특강') {
+    var start = LMS.toStr(cls.start_date);
+    var end = LMS.toStr(cls.end_date);
+    if (!start || !end) return false;
+    return LMS.inRange(isoDate, start, end);
   }
   return !LMS.classSuspensionOn(cls, isoDate, examPeriods);
 };
@@ -906,7 +929,11 @@ LMS.buildRegularClassEvents = function (classes, start, end, examPeriods) {
       if (!LMS.classMeetsOnDate(cls, date, examPeriods)) return;
       var slot = LMS.classTimeOn(cls, date) || {};
       events.push({
-        event_type: LMS.toStr(cls.class_type) === '시험대비' ? '시험대비' : '정규',
+        event_type: (function () {
+          var t = LMS.toStr(cls.class_type);
+          if (t === '시험대비' || t === '특강') return t;
+          return '정규';
+        })(),
         date: date,
         start_time: LMS.toStr(slot.start),
         end_time: LMS.toStr(slot.end),
@@ -1533,6 +1560,29 @@ LMS.validateClassInput = function (data, isUpdate) {
     var classType = LMS.toStr(data.class_type) || '정규';
     LMS.assertEnum(classType, LMS.CLASS_TYPES, '반 종류');
     out.class_type = classType;
+  }
+  var resolvedType = out.class_type;
+  if (resolvedType === '특강') {
+    var specialStart = LMS.toStr(data.start_date);
+    var specialEnd = LMS.toStr(data.end_date);
+    if (!LMS.isIsoDate(specialStart) || !LMS.isIsoDate(specialEnd)) {
+      throw new Error('특강 시작일과 종료일을 입력해 주세요.');
+    }
+    if (specialStart > specialEnd) throw new Error('특강 종료일은 시작일 이후여야 합니다.');
+    out.start_date = specialStart;
+    out.end_date = specialEnd;
+  } else if (resolvedType) {
+    out.start_date = '';
+    out.end_date = '';
+  } else if (has('start_date') || has('end_date')) {
+    var rangeStart = LMS.toStr(data.start_date);
+    var rangeEnd = LMS.toStr(data.end_date);
+    if (!LMS.isIsoDate(rangeStart) || !LMS.isIsoDate(rangeEnd)) {
+      throw new Error('특강 시작일과 종료일을 입력해 주세요.');
+    }
+    if (rangeStart > rangeEnd) throw new Error('특강 종료일은 시작일 이후여야 합니다.');
+    out.start_date = rangeStart;
+    out.end_date = rangeEnd;
   }
   ['exam_period_id', 'target_school', 'target_grade'].forEach(function (key) {
     if (has(key) || !isUpdate) out[key] = LMS.toStr(data[key]);

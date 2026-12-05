@@ -27,6 +27,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
   require('./21_Settings.js');
   require('./22_Schema.js');
   require('./23_Shell.js');
+  require('./24_Lifecycle.js');
   LMS.serviceDomains = require('./service-domains.js');
 }
 
@@ -142,7 +143,8 @@ LMS.createService = function (store) {
 
   var settingsMod = LMS.createSettings({
     table: table,
-    saveTable: saveTable
+    saveTable: saveTable,
+    now: now
   });
 
   var counseling = LMS.createCounseling({
@@ -241,6 +243,14 @@ LMS.createService = function (store) {
     requireStudent: requireStudent,
     assignments: assignments,
     today: function () { return store.today(); }
+  });
+
+  var lifecycle = LMS.createLifecycle({
+    table: table,
+    saveTable: saveTable,
+    now: now,
+    requireStudent: requireStudent,
+    examPeriods: examPeriods
   });
 
   var classes = LMS.createClasses({
@@ -367,6 +377,7 @@ LMS.createService = function (store) {
   domains.pickDomain(tasks, domains.TASKS_BAG),
   domains.pickDomain(students, domains.STUDENTS_BAG),
   domains.pickDomain(classes, domains.CLASSES_BAG),
+  lifecycle,
   domains.pickDomain(settingsMod, domains.SETTINGS_BAG),
   classPlans,
   calendar,

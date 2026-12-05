@@ -665,7 +665,7 @@ LMS.createPlanner = function (ctx) {
     };
     var exams = {};
     var students = roster.map(function (s, i) {
-      var alias = 'S' + (i + 1);
+      var alias = LMS.studentAlias(i);
       var own = lessons.filter(function (l) { return LMS.toStr(l.student_id) === LMS.toStr(s.student_id); })
         .sort(function (a, b) { return LMS.toStr(a.lesson_date).localeCompare(LMS.toStr(b.lesson_date)); });
       var mine = LMS.homeworkStats((homework.cells || []).filter(function (c) {

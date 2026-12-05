@@ -57,6 +57,23 @@ LMS.createSchema = function (ctx) {
     if (settingsChanged) saveTable('Settings', rows);
   }
 
+  /** v8: Classes may carry a special-course window (start_date/end_date). Safe to re-run. */
+  function migrateToV8_() {
+    var classes = table('Classes');
+    var changed = false;
+    classes.forEach(function (c) {
+      if (!Object.prototype.hasOwnProperty.call(c, 'start_date')) {
+        c.start_date = '';
+        changed = true;
+      }
+      if (!Object.prototype.hasOwnProperty.call(c, 'end_date')) {
+        c.end_date = '';
+        changed = true;
+      }
+    });
+    if (changed) saveTable('Classes', classes);
+  }
+
   /** Bring stored tables up to LMS.SCHEMA_VERSION. Returns true when anything ran. */
   function ensureSchema() {
     var version = schemaVersion_();
@@ -66,7 +83,8 @@ LMS.createSchema = function (ctx) {
     if (version < 6 && (table('Students').length || table('Classes').length)) {
       throw new Error('저장된 데이터가 너무 오래된 구조(v' + version + ')입니다. v6까지 올려 주는 이전 버전으로 한 번 접속한 뒤 다시 열어 주세요.');
     }
-    migrateToV7_();
+    if (version < 7) migrateToV7_();
+    if (version < 8) migrateToV8_();
     var meta = table('_Meta');
     var row = LMS.findById(meta, 'prefix', LMS.SCHEMA_META_KEY);
     if (!row) {

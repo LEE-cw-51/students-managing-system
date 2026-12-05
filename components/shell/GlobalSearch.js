@@ -47,7 +47,7 @@ export function searchIndex(index, query) {
       key: 'C' + c.id,
       href: `/classes/${encodeURIComponent(c.id)}`,
       title: c.name,
-      meta: [c.class_type === '시험대비' ? '시험대비' : '', c.schedule_label, c.status !== '운영' ? c.status : ''].filter(Boolean).join(' · '),
+      meta: [c.class_type === '시험대비' ? '시험대비' : c.class_type === '특강' ? '특강' : '', c.schedule_label, c.status !== '운영' ? c.status : ''].filter(Boolean).join(' · '),
       score
     });
   });

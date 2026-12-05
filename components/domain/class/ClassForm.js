@@ -11,7 +11,8 @@ import { useBoot } from '@/components/shell/AppShell';
 import { api } from '@/lib/client-api';
 const EMPTY = {
   class_name: '', grade: '', school_year: String(new Date().getFullYear()), semester: '',
-  teacher: '', textbook: '', textbook_started_on: '', memo: '', status: '운영', schedule: [], curriculum: []
+  teacher: '', textbook: '', textbook_started_on: '', memo: '', status: '운영',
+  class_type: '정규', start_date: '', end_date: '', schedule: [], curriculum: []
 };
 
 function curriculumSummary(textbook, units) {
@@ -65,6 +66,9 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
   };
   const toggle = (key) => setOpen((o) => ({ ...o, [key]: !o[key] }));
   const isEdit = !!form.class_id;
+  const isExamClass = (form.class_type || '정규') === '시험대비';
+  const isSpecial = (form.class_type || '정규') === '특강';
+  const canPickType = !isExamClass;
   const timeline = (initial && initial.textbook_timeline) || [];
   const storedTextbook = String((initial && initial.textbook) || '').trim();
   const textbookChanged = isEdit && form.textbook.trim() !== storedTextbook;
@@ -83,6 +87,15 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
         key: 'schedule', message: `${scheduleProblem.day}요일 시간을 확인해 주세요. (예: 1800 ~ 2000)`,
         target: `[aria-label="${scheduleProblem.day}요일 ${scheduleProblem.start ? '종료' : '시작'} 시간"]`
       };
+    }
+    if (isSpecial && !form.start_date) {
+      return { key: 'start_date', message: '특강 시작일을 입력해 주세요.', target: '[name="start_date"]' };
+    }
+    if (isSpecial && !form.end_date) {
+      return { key: 'end_date', message: '특강 종료일을 입력해 주세요.', target: '[name="end_date"]' };
+    }
+    if (isSpecial && form.start_date && form.end_date && form.start_date > form.end_date) {
+      return { key: 'end_date', message: '특강 종료일은 시작일 이후여야 합니다.', target: '[name="end_date"]' };
     }
     if (unitProblem !== -1) {
       return {
@@ -118,6 +131,11 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
         ...(askTextbookStart ? { textbook_started_on: form.textbook_started_on } : {}),
         curriculum: form.curriculum.filter((u) => u.title.trim()).map((u) => ({ ...u, title: u.title.trim(), sessions: Number(u.sessions) }))
       };
+      if (canPickType) {
+        payload.class_type = isSpecial ? '특강' : '정규';
+        payload.start_date = isSpecial ? form.start_date : '';
+        payload.end_date = isSpecial ? form.end_date : '';
+      }
       if (isEdit) {
         payload.current_progress = form.current_progress || '';
         payload.class_homework = form.class_homework || '';
@@ -194,6 +212,32 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
               </div>
             ) : null}
           </div>
+          {canPickType ? (
+            <div className="field">
+              <span className="cf-label" id={`${formId}-type`}>반 종류</span>
+              <div className="segmented" role="group" aria-labelledby={`${formId}-type`}>
+                {[['정규', '정규'], ['특강', '특강']].map(([v, label]) => (
+                  <button key={v} type="button" aria-pressed={(form.class_type || '정규') === v}
+                    onClick={() => setForm((f) => ({ ...f, class_type: v, ...(v === '정규' ? { start_date: '', end_date: '' } : {}) }))}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {isSpecial ? <p className="hint">단기 특강은 정규 반과 병행합니다. 기간 안의 수업 요일만 일정에 잡힙니다.</p> : null}
+            </div>
+          ) : null}
+          {isSpecial ? (
+            <div className="cf-row">
+              <Field label="특강 시작일 *" error={errorFor('start_date')}>{(id) => (
+                <input id={id} name="start_date" type="date" value={form.start_date || ''} onChange={set('start_date')}
+                  aria-invalid={errorFor('start_date') ? 'true' : undefined} />
+              )}</Field>
+              <Field label="특강 종료일 *" error={errorFor('end_date')}>{(id) => (
+                <input id={id} name="end_date" type="date" value={form.end_date || ''} onChange={set('end_date')}
+                  aria-invalid={errorFor('end_date') ? 'true' : undefined} />
+              )}</Field>
+            </div>
+          ) : null}
           {closing ? <p className="hint cf-closing">저장하면 이 반의 학생 배정이 모두 끝납니다.</p> : null}
           <Field label="수업 요일 · 시간 *" error={errorFor('schedule')} hint="요일을 누른 뒤 시간을 숫자로 입력하세요. 1800 → 18:00">
             {() => <WeekdaySchedule value={form.schedule} onChange={set('schedule')} copyPrevious />}

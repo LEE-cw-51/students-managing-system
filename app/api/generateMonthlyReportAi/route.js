@@ -5,8 +5,11 @@ import {
   buildGenerateMonthlyReportAiData,
   isMonthlyAiConfigured
 } from '../../../lib/monthly-ai.js';
+import { realNameAiOn } from '../../../lib/ai-alias.js';
 import { errorResponse } from '../../../lib/api-error.js';
 import { guardPost } from '../../../lib/request-guard.js';
+import { AUDIT_ACTIONS, auditContext } from '../../../lib/audit.js';
+import { recordAudit } from '../../../lib/store.js';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -34,8 +37,14 @@ export async function POST(req) {
   }
 
   try {
-    const pack = await serviceFor(session)((api) => api.getMonthlyReportContext(studentId, year, month));
-    const ai = await buildMonthlyAiSections(pack);
+    const { pack, realName, students } = await serviceFor(session, req)((api) => {
+      const pack = api.getMonthlyReportContext(studentId, year, month);
+      const realName = realNameAiOn(api.getSettings());
+      // Without real names the other students' names are aliased too, wherever they appear in free text.
+      return { pack, realName, students: realName ? [] : api.getStudents() };
+    });
+    const ai = await buildMonthlyAiSections(pack, { realName, students });
+    await recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.AI_SEND_MONTHLY_REPORT, target: String(studentId) }]);
     return NextResponse.json({
       ok: true,
       data: buildGenerateMonthlyReportAiData(pack, ai.text, ai.model)

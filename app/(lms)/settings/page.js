@@ -10,19 +10,23 @@ import { Async } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { useBoot } from '@/components/shell/AppShell';
+import TwoFactorCard from '@/components/domain/account/TwoFactorCard';
 import { api, useApi } from '@/lib/client-api';
+import DataManagement from '@/components/domain/settings/DataManagement';
 
 const GRADE_KEYS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const SECTIONS = [
   { id: 'academy', title: '학원 정보', keys: ['academy_name', 'teacher_name', 'contact'] },
   { id: 'report', title: '보고서 문구', keys: ['report_greeting', 'report_closing'] },
   { id: 'assignment', title: '과제 이행 등급 기준', keys: GRADE_KEYS.map((g) => `assignment_${g}`) },
-  { id: 'mcp', title: 'Claude 커넥터', keys: ['mcp_write_mode'] }
+  { id: 'mcp', title: 'Claude 커넥터', keys: ['mcp_write_mode'] },
+  { id: 'ai', title: 'AI 개인정보', keys: ['real_name_ai'] }
 ];
 const MCP_MODES = [
   { value: 'read_only', label: '조회만', hint: 'Claude는 학생·반·수업·숙제·시험 등 모든 데이터를 읽기만 하고, 아무것도 바꿀 수 없습니다.' },
   { value: 'proposal', label: '승인 대기 제안', hint: 'Claude가 학생·반·수업·숙제·시험 등 모든 데이터의 추가·수정·삭제를 요청할 수 있습니다. Claude가 요청한 변경은 모두 AI 비서 패널의 승인 대기에 올라가고, 앱에서 승인해야만 저장됩니다. 승인과 거절은 앱에서만 할 수 있고, Claude 대화에서는 할 수 없습니다. 설정은 바꿀 수 없습니다.' }
 ];
+const REAL_NAME_AI_ON = 'on';
 const mcpModeOf = (v) => MCP_MODES.find((m) => m.value === LMS.normalizeMcpWriteMode(v)) || MCP_MODES[0];
 const KEYS = SECTIONS.flatMap((s) => s.keys);
 const PLACEHOLDERS = { ...LMS.DEFAULT_SETTINGS, academy_name: '학원' };
@@ -269,9 +273,29 @@ function McpConnectorCard({ form, set, changed, tokenVersion, onDisconnected }) 
   );
 }
 
+function RealNameAiCard({ form, setForm, changed }) {
+  const on = LMS.realNameAiOn(form.real_name_ai);
+  return (
+    <section className="card">
+      <SectionHead title="AI 개인정보" changed={changed} />
+      <p className="st-hint">AI 비서, 월간 보고서 AI 초안, Claude MCP 커넥터는 외부 AI 업체에 내용을 보내 답을 받습니다. 기본으로는 학생 이름을 S1, S2 같은 별칭으로, 학교 이름을 SCH1 같은 별칭으로 바꿔 보내고 상담 기록 원문은 보내지 않습니다. 화면에는 실명으로 다시 바꿔 보여 줍니다.</p>
+      <Field label="실명 AI 전송" hint={on ? '켜짐: 학생 실명·학교·상담 내용이 외부 AI로 전송됩니다. 저장할 때 한 번 더 확인합니다.' : '꺼짐(기본): 별칭만 전송합니다.'}>
+        {(id) => (
+          <label className="cluster">
+            <input id={id} type="checkbox" checked={on}
+              onChange={(e) => setForm((f) => ({ ...f, real_name_ai: e.target.checked ? REAL_NAME_AI_ON : 'off' }))} />
+            <span>학생 실명을 AI에 보냅니다</span>
+          </label>
+        )}
+      </Field>
+    </section>
+  );
+}
+
 export default function SettingsPage() {
   const boot = useBoot();
   const toast = useToast();
+  const confirm = useConfirm();
   const [saved, setSaved] = useState(boot.settings || {});
   const [form, setForm] = useState(boot.settings || {});
   const [saving, setSaving] = useState(false);
@@ -296,6 +320,15 @@ export default function SettingsPage() {
   useUnsavedGuard(dirty && !saving);
 
   const save = async () => {
+    if (LMS.realNameAiOn(form.real_name_ai) && !LMS.realNameAiOn(saved.real_name_ai)) {
+      const ok = await confirm({
+        title: '실명 AI 전송 켜기',
+        message: '켜면 AI 비서, 월간 보고서 AI 초안, Claude MCP 커넥터를 쓸 때 학생 실명, 학교 이름, 상담 기록 내용이 외부 AI 업체(국외 서버 포함)로 전송됩니다. 학생과 보호자의 동의가 필요한 개인정보일 수 있습니다. 켠 시각이 기록에 남습니다. 계속할까요?',
+        confirmLabel: '실명 전송 켜기',
+        danger: true
+      });
+      if (!ok) return;
+    }
     setSaving(true);
     try {
       const next = await api('saveSettings', Object.fromEntries(KEYS.map((k) => [k, form[k] || ''])));
@@ -383,9 +416,20 @@ export default function SettingsPage() {
         </div>
 
         <div className="settings-group">
-          <h2 className="settings-group-title">Claude · MCP 연동</h2>
+          <h2 className="settings-group-title">Claude · MCP · AI 연동</h2>
           <McpConnectorCard form={form} set={set} changed={isChanged('mcp')}
             tokenVersion={saved.mcp_token_version} onDisconnected={() => boot.refresh()} />
+          <RealNameAiCard form={form} setForm={setForm} changed={isChanged('ai')} />
+        </div>
+
+        <div className="settings-group">
+          <h2 className="settings-group-title">데이터 · 개인정보</h2>
+          <DataManagement owner={!!boot.owner} />
+        </div>
+
+        <div className="settings-group">
+          <h2 className="settings-group-title">계정 보안</h2>
+          <TwoFactorCard />
         </div>
 
         <div className="save-bar">

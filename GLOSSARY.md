@@ -59,6 +59,8 @@
 
 - **학생** (`Students` 행): 목록·조회·만들기·수정·퇴원·학년 진급·일괄 상태는 `src/17_Students.js`(`createStudents`)만 합니다. 배정 생명주기 훅은 계속 `src/02_Assignments.js`입니다.
 - **반·구성원** (`Classes` 행과 날짜별 명단): 만들기·수정·종료·삭제·구성원은 `src/18_Classes.js`(`createClasses`)만 합니다. 배정·시험대비 연동 훅은 Assignments/ExamPeriods에 남습니다.
+- **반 종류** (`Classes.class_type`, `LMS.CLASS_TYPES`): `정규`, `시험대비`, `특강` 세 가지입니다.
+- **특강**: 며칠~몇 주 단기 반입니다. `start_date`·`end_date` 안에서만 수업하고(`classMeetsOnDate`), 배정은 **정규 배정**입니다. 정규 반과 **병행**하며, 시험대비 휴강·임시 배정 대상이 아닙니다.
 
 ## 보고서
 
@@ -108,9 +110,10 @@
 
 시험대비 기간(`ExamPeriods` 행)의 시험대비 반, 휴강 반, 복귀일은 `src/09_ExamPeriods.js`(`createExamPeriods`)만 답하고, `ExamPeriods` 행도 이 module만 고칩니다. 임시 배정(`StudentClasses` 행)은 반 배정 module(`src/02_Assignments.js`)만 씁니다. 임시 배정이나 그 기간의 정규 배정이 바뀌면 반 배정이 `onPlacementChanged`(복귀일 재계산 알림 port)로 알리고, createService가 두 module을 만든 뒤 그 알림을 `recomputeResume`에 연결합니다. 다니는 반/열린 정규 배정·반 구성원/수업 기록 대상은 합치지 않습니다([ADR-0001](docs/adr/0001-class-membership-two-concepts-two-rosters.md)).
 
+- **편성 단계**: 기간 상세에서 체크리스트 순으로 진행합니다. (1) 빈 시험대비 반만 만들기(`createExamClasses`) → (2) 학생 넣기(`applyExamGroups`) → (3) 휴강 반 확인(`setPeriodSuspendedClasses`). 한 번에 몰아넣지 않아도 되고, 도메인 규칙(임시 배정·휴강·복귀일)은 그대로입니다.
 - **시험대비 반**: 반 종류가 `시험대비`이고 `exam_period_id`가 그 기간인 반입니다. 종료된 반도 포함합니다. (`classes`)
 - **기간 상태**: `예정`(시작 전), `진행 중`, `끝남`(날짜가 지났지만 마감 안 함), `마감`, `취소`입니다. (`state`)
-- **휴강 반**: 기간 동안 쉬는 정규 반(`suspended_class_ids`)입니다. 한꺼번에 쉬고, 학생은 각자 돌아옵니다.
+- **휴강 반**: 기간 동안 쉬는 **정규** 반(`suspended_class_ids`)입니다. 한꺼번에 쉬고, 학생은 각자 돌아옵니다. 특강은 휴강·복귀 대상이 아니며, 기간 중에도 자기 날짜 구간에서 수업합니다.
 - **마지막 휴강일**: 휴강 반에서 빠진 학생 중 가장 먼저 끝나는 임시 배정의 마지막 날입니다. 빠진 학생이 없거나 그날이 기간 끝 이후면 기간 마지막 날입니다. 저장값은 `class_resume_dates`입니다. (`lastSuspendedDay`)
   - 빠진 학생은 그 반에서 임시 배정된 학생과, 기간 중 그 반을 정규로 다니는 임시 배정 학생입니다.
 - **복귀일**: 휴강 반이 다시 수업하는 날로, 마지막 휴강일 다음 날입니다. 반 목록, 반 개요, 오늘 화면, 기간 상세가 모두 이 값을 씁니다. (`resumeDate`)
@@ -129,7 +132,8 @@
 
 ## Claude 커넥터 인증
 
-- **서명 용도**: 서명한 값(로그인 쿠키, OAuth 클라이언트 ID, 인가 코드, 액세스·갱신 토큰, 기기 쿠키)이 무엇에 쓰이는지입니다. `session`, `client`, `code`, `token`, `device` 다섯이고, 용도마다 `AUTH_SECRET`에서 HKDF로 만든 다른 키로 서명합니다. 한 용도로 만든 값은 다른 용도로 통과하지 않습니다. 서명·검사는 `lib/signing.js`(`sign`, `unsign`)만 합니다.
+- **서명 용도**: 서명한 값(로그인 쿠키, OAuth 클라이언트 ID, 인가 코드, 액세스·갱신 토큰, 기기 쿠키)이 무엇에 쓰이는지입니다. `session`, `client`, `code`, `token`, `device`, `pending`(2단계 인증 대기) 여섯이고, 용도마다 `AUTH_SECRET`에서 HKDF로 만든 다른 키로 서명합니다. 한 용도로 만든 값은 다른 용도로 통과하지 않습니다. 서명·검사는 `lib/signing.js`(`sign`, `unsign`)만 합니다.
+  - **암호화 용도**: 서명이 아니라 내용을 숨겨야 하는 값(2단계 인증 시크릿, `totp`)은 `seal`/`unseal`로 AES-256-GCM 암호화합니다. 키는 같은 `AUTH_SECRET`에서 다른 HKDF 솔트로 만들어 서명 키와 겹치지 않습니다.
   - **옛 키**: 용도별 키 전에는 `AUTH_SECRET` 자체로 서명했습니다. 이렇게 서명된 값도 통과시켜서 배포 뒤에 다시 로그인하거나 커넥터를 다시 연결하지 않아도 됩니다. 쿠키·토큰·코드는 원래 만료 시각에 끝나고, 클라이언트 ID는 만료가 없습니다.
 - **커넥터 연결** (`OAuthGrants` 행): 동의 화면에서 허용 한 번으로 생기는 연결입니다. 그 인가 코드와, 그 코드에서 이어지는 모든 액세스·갱신 토큰이 같은 연결 ID(`gid`, 인가 코드의 `jti`)를 가집니다. 갱신할 때마다 만료를 새 갱신 토큰의 만료로 미룹니다. 설정 화면에서 연결마다 끊을 수 있습니다.
   - 계정 도입 전에 발급된 토큰과 코드는 `uid`·`wid`나 `gid`가 없어 통과하지 않습니다. 다시 연결해야 합니다.

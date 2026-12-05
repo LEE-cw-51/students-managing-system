@@ -3,6 +3,8 @@ import { getSession, serviceFor } from '../../../../lib/auth.js';
 import { renderMonthlyReportPdf } from '../../../../lib/monthly-pdf.js';
 import { errorResponse } from '../../../../lib/api-error.js';
 import { guardPost } from '../../../../lib/request-guard.js';
+import { AUDIT_ACTIONS, auditContext } from '../../../../lib/audit.js';
+import { recordAudit } from '../../../../lib/store.js';
 
 export const runtime = 'nodejs';
 
@@ -39,7 +41,7 @@ export async function POST(req) {
   }
 
   try {
-    const ctx = await serviceFor(session)((api) => ({ student: api.getStudent(studentId), settings: api.getSettings() }));
+    const ctx = await serviceFor(session, req)((api) => ({ student: api.getStudent(studentId), settings: api.getSettings() }));
     const set = ctx.settings || {};
     const studentName = ctx.student.name || '학생';
     const academy = set.academy_name || '학원';
@@ -58,6 +60,8 @@ export async function POST(req) {
       metaLines,
       body: reportText
     });
+
+    await recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.REPORT_EXPORT_PDF, target: String(ctx.student.student_id || '') }]);
 
     const filenameUtf8 = `${studentName}_${year}-${String(month).padStart(2, '0')}_monthly.pdf`;
     const filenameAscii = safeFilename(`monthly_${year}-${String(month).padStart(2, '0')}.pdf`);

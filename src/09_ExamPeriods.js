@@ -142,6 +142,8 @@ LMS.createExamPeriods = function (ctx) {
     if (isExamClass(cls)) {
       return { kind: 'exam_class', period: LMS.findById(periods, 'exam_period_id', cls.exam_period_id) };
     }
+    // Special courses run in parallel with regular classes; never treat as exam-suspended.
+    if (LMS.toStr(cls.class_type) === '특강') return null;
     var id = LMS.toStr(cls.class_id);
     var active = LMS.classSuspensionOn(cls, date, periods);
     if (active) return { kind: 'suspended', period: active, resume_date: resumeDate(active, id) };
@@ -157,7 +159,7 @@ LMS.createExamPeriods = function (ctx) {
     var periods = table('ExamPeriods');
     var out = [];
     table('Classes').forEach(function (c) {
-      if (LMS.toStr(c.status) !== '운영' || isExamClass(c) || !LMS.classTimeOn(c, date)) return;
+      if (LMS.toStr(c.status) !== '운영' || isExamClass(c) || LMS.toStr(c.class_type) === '특강' || !LMS.classTimeOn(c, date)) return;
       var p = LMS.classSuspensionOn(c, date, periods);
       if (!p) return;
       out.push({ class_id: c.class_id, class_name: c.class_name, period_title: p.title, resume_date: resumeDate(p, c.class_id) });
@@ -263,6 +265,51 @@ LMS.createExamPeriods = function (ctx) {
     }, false);
     delete input.schedule_from_legacy;
     return input;
+  }
+
+  /** Flip 준비 → 진행 on first exam-prep write for the period. */
+  function markInProgress(periodId) {
+    var periods = table('ExamPeriods');
+    var row = LMS.findById(periods, 'exam_period_id', periodId);
+    if (!row) return;
+    if (LMS.toStr(row.status) === '준비') {
+      row.status = '진행';
+      row.updated_at = ctx.now();
+      saveTable('ExamPeriods', periods);
+    }
+  }
+
+  /**
+   * Create empty exam-prep classes (no students). Names must be unused in the period.
+   * First create flips status 준비→진행.
+   * groups: [{ class_name, schedule, teacher?, target_school?, target_grade? }]
+   */
+  function createClasses(periodId, groups) {
+    var period = requirePeriod(periodId);
+    groups = groups || [];
+    if (!groups.length) throw new Error('만들 시험대비 반이 없습니다.');
+    var existing = classes(period.exam_period_id);
+    var taken = {};
+    existing.forEach(function (c) { taken[LMS.examClassNameKey(c.class_name)] = true; });
+    var inputs = groups.map(function (g) {
+      var name = LMS.toStr(g.class_name);
+      if (!name) throw new Error('시험대비 반 이름을 입력해 주세요.');
+      var key = LMS.examClassNameKey(name);
+      if (taken[key]) throw new Error('‘' + key + '’ 이름의 시험대비 반이 이미 있습니다. 반 이름을 다르게 해 주세요.');
+      taken[key] = true;
+      return newExamClass(period, { name: name, group: g, students: [] });
+    });
+    var ts = ctx.now();
+    var ids = ctx.nextIds('CLS', inputs.length);
+    var rows = table('Classes');
+    var created = inputs.map(function (input, i) {
+      var cls = Object.assign({}, input, { class_id: ids[i], created_at: ts, updated_at: ts });
+      rows.push(cls);
+      return cls;
+    });
+    saveTable('Classes', rows);
+    markInProgress(periodId);
+    return { classes: created, period: find(periodId) };
   }
 
   /**
@@ -417,6 +464,7 @@ LMS.createExamPeriods = function (ctx) {
     suspendedOn: suspendedOn,
     schoolExamLastDay: schoolExamLastDay,
     save: save,
+    createClasses: createClasses,
     applyGroups: applyGroups,
     setSuspended: setSuspended,
     close: close,

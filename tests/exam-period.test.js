@@ -258,6 +258,52 @@ describe('applying groups', () => {
   });
 });
 
+describe('createExamClasses (empty classes wizard)', () => {
+  it('creates empty exam classes and flips 준비 → 진행', () => {
+    const t = setup();
+    assert.equal(t.period.status, '준비');
+    const res = t.api.createExamClasses(t.period.exam_period_id, [
+      { class_name: '중2 대비 A', schedule: [{ day: '월', start: '18:00', end: '20:00' }], teacher: '김' },
+      { class_name: '중2 대비 B', schedule: [{ day: '화', start: '18:00', end: '20:00' }] }
+    ]);
+    assert.equal(res.classes.length, 2);
+    assert.equal(res.period.status, '진행');
+    const detail = t.api.getExamPeriodDetail(t.period.exam_period_id);
+    assert.equal(detail.classes.length, 2);
+    detail.classes.forEach((c) => assert.equal(c.students.length, 0));
+    assert.equal(detail.period.status, '진행');
+  });
+
+  it('refuses duplicate names and missing schedule', () => {
+    const t = setup();
+    assert.throws(() => t.api.createExamClasses(t.period.exam_period_id, []), /만들 시험대비 반이 없습니다/);
+    assert.throws(() => t.api.createExamClasses(t.period.exam_period_id, [
+      { class_name: '동일반', schedule: [{ day: '월', start: '18:00', end: '20:00' }] },
+      { class_name: ' 동일반 ', schedule: [{ day: '화', start: '18:00', end: '20:00' }] }
+    ]), /이미 있습니다/);
+    assert.equal(t.api.getExamPeriodDetail(t.period.exam_period_id).classes.length, 0);
+    assert.throws(() => t.api.createExamClasses(t.period.exam_period_id, [
+      { class_name: '시간없음', schedule: [] }
+    ]), /수업 요일과 시간/);
+  });
+
+  it('places students later via applyExamGroups into an empty class', () => {
+    const t = setup();
+    const created = t.api.createExamClasses(t.period.exam_period_id, [
+      { class_name: '중2 연합반', schedule: [{ day: '금', start: '18:00', end: '20:00' }] }
+    ]);
+    const classId = created.classes[0].class_id;
+    const hanbit = schoolGroups(t).find((g) => g.target_school.startsWith('한빛중') && g.target_grade === '중2');
+    t.api.applyExamGroups(t.period.exam_period_id, {
+      groups: [{ class_id: classId, class_name: '중2 연합반', students: hanbit.students }],
+      suspended_class_ids: []
+    });
+    const detail = t.api.getExamPeriodDetail(t.period.exam_period_id);
+    assert.equal(detail.classes.length, 1);
+    assert.equal(detail.classes[0].students.length, hanbit.students.length);
+  });
+});
+
 describe('same-name exam groups', () => {
   const pick = (t, school) => schoolGroups(t).find((g) => g.target_school.startsWith(school) && g.target_grade === '중2');
   const roster = (t, classId, date) => t.api.getTodayClassSession(date, classId).students.map((s) => s.student_id).sort();

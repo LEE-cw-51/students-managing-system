@@ -117,6 +117,40 @@ describe('date-based meetings and rosters', () => {
     assert.equal(LMS.classMeetsOnDate(exam, '2026-09-28', periods), false);
   });
 
+  it('runs 특강 only inside its start/end window and ignores exam suspension', () => {
+    const special = {
+      class_id: 'CLS_S', status: '운영', class_type: '특강',
+      start_date: '2026-10-10', end_date: '2026-10-20',
+      schedule: [{ day: '화', start: '19:00', end: '21:00' }]
+    };
+    assert.equal(LMS.classMeetsOnDate(special, '2026-10-13', periods), true, 'inside window even if regulars are suspended');
+    assert.equal(LMS.classMeetsOnDate(special, '2026-10-06', periods), false, 'before window');
+    assert.equal(LMS.classMeetsOnDate(special, '2026-10-27', periods), false, 'after window');
+    assert.equal(LMS.classMeetsOnDate({ ...special, start_date: '', end_date: '' }, '2026-10-13', periods), false);
+  });
+
+  it('validateClassInput requires a date range for 특강', () => {
+    const ok = LMS.validateClassInput({
+      class_name: '단기특강', class_type: '특강',
+      start_date: '2026-10-10', end_date: '2026-10-20',
+      schedule: [{ day: '월', start: '18:00', end: '20:00' }]
+    }, false);
+    assert.equal(ok.class_type, '특강');
+    assert.equal(ok.start_date, '2026-10-10');
+    assert.equal(ok.end_date, '2026-10-20');
+    assert.throws(() => LMS.validateClassInput({
+      class_name: '단기특강', class_type: '특강',
+      schedule: [{ day: '월', start: '18:00', end: '20:00' }]
+    }, false), /특강 시작일/);
+    const regular = LMS.validateClassInput({
+      class_name: '정규반', class_type: '정규',
+      start_date: '2026-10-10', end_date: '2026-10-20',
+      schedule: [{ day: '월', start: '18:00', end: '20:00' }]
+    }, false);
+    assert.equal(regular.start_date, '');
+    assert.equal(regular.end_date, '');
+  });
+
   it('finds the last real meeting before a 3-week suspension (R3)', () => {
     assert.equal(LMS.previousMeetingDateFor(regular, '2026-10-27', periods), '2026-09-29');
     assert.equal(LMS.previousClassMeetingDate('화', '2026-10-27'), '2026-10-20');
