@@ -3,28 +3,18 @@
 import Link from 'next/link';
 import { Fragment, Suspense, useMemo, useState } from 'react';
 import PageHeader from '@/components/ui/PageHeader';
-import Tabs, { TabPanel, useTab } from '@/components/ui/Tabs';
 import Modal, { ModalCancel } from '@/components/ui/Modal';
 import { useDirty } from '@/components/ui/useDirty';
 import { Async, EmptyState, PageSkeleton, TableScroll } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
 import { useBoot } from '@/components/shell/AppShell';
 import SchoolExamForm from '@/components/domain/exam/SchoolExamForm';
-import PeriodForm from '@/components/domain/exam/PeriodForm';
-import { useRouter } from 'next/navigation';
 import { api, apiBatch, useApi } from '@/lib/client-api';
 import { dateRange, formatDate, shortDate } from '@/lib/format';
 import { currentTerm } from '@/lib/term';
 import LMS from '../../../src/04_SchoolExams.js';
 
-const TABS = [
-  { key: 'schedule', label: '학교 시험 일정' },
-  { key: 'periods', label: '시험대비 기간' }
-];
-
 const TYPES = [['중간', '중간고사'], ['기말', '기말고사'], ['기타', '기타']];
-
-const PERIOD_HELP = '시험 기간에 학교·학년별 임시 반을 만들고, 원래 반은 휴강합니다. 학생은 학교 시험이 끝나면 원래 반으로 돌아갑니다.';
 
 /** Midterms run until about mid-May / mid-October; after that the next exam is the final. */
 function defaultExamType(today) {
@@ -149,7 +139,7 @@ function StudentChips({ students }) {
   ) : <span className="muted">이 학교·학년의 재원생이 없습니다.</span>;
 }
 
-function ScheduleTab({ tabs }) {
+function ScheduleTab() {
   const { today } = useBoot();
   const initial = currentTerm(today);
   const [year, setYear] = useState(initial.year);
@@ -185,8 +175,11 @@ function ScheduleTab({ tabs }) {
   return (
     <>
       <PageHeader title="시험" sub={sub} actions={<button type="button" className="btn" onClick={() => newExam({})}>시험 일정 추가</button>} />
-      {tabs}
       <div className="stack">
+        <div className="notice-bar">
+          시험대비 반은 반 탭에서 만듭니다.{' '}
+          <Link href="/classes?kind=시험대비">시험대비 반으로 이동 →</Link>
+        </div>
         <div className="ex-filters">
           <select value={year} onChange={(e) => setYear(e.target.value)} aria-label="학년도">
             {years.map((y) => <option key={y} value={y}>{y}학년도</option>)}
@@ -300,93 +293,12 @@ function ScheduleTab({ tabs }) {
   );
 }
 
-const PERIOD_TONE = { 예정: 'muted', '진행 중': 'ok', 끝남: 'muted', 마감: 'muted' };
-
-function PeriodState({ p }) {
-  return (
-    <span className="cluster ep-state">
-      <span className={'tag ' + (PERIOD_TONE[p.state] || '')}>{p.state}</span>
-      {!p.class_count ? <span className="tag warn">편성 전</span> : null}
-    </span>
-  );
-}
-
-function PeriodsTab({ tabs }) {
-  const router = useRouter();
-  const [creating, setCreating] = useState(false);
-  const state = useApi(() => api('getExamPeriods'), []);
-  const rows = state.data || [];
-  const running = rows.filter((p) => p.state === '진행 중').length;
-  const planned = rows.filter((p) => p.state === '예정').length;
-  const href = (p) => `/exams/periods/${p.exam_period_id}`;
-  return (
-    <>
-      <PageHeader title="시험" sub={state.data ? `진행 중 ${running} · 예정 ${planned}` : null}
-        actions={<button type="button" className="btn" onClick={() => setCreating(true)}>새 시험대비 기간</button>} />
-      {tabs}
-      <Async state={state}>
-        {(list) => list.length ? (
-          <div className="stack">
-            <details className="ex-help">
-              <summary>시험대비 기간이란?</summary>
-              <p>{PERIOD_HELP}</p>
-            </details>
-            <TableScroll>
-            <div className="table-wrap ep-table">
-              <table className="data-table">
-                <thead><tr><th>기간</th><th>날짜</th><th>상태</th><th className="num">시험대비 반</th><th className="num">학생</th><th className="num">휴강 반</th></tr></thead>
-                <tbody>
-                  {list.map((p) => (
-                    <tr key={p.exam_period_id}>
-                      <td><Link href={href(p)}>{p.title}</Link></td>
-                      <td>{formatDate(p.start_date)} ~ {formatDate(p.end_date)}</td>
-                      <td><PeriodState p={p} /></td>
-                      <td className="num">{p.class_count}</td>
-                      <td className="num">{p.student_count}</td>
-                      <td className="num">{p.suspended_count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            </TableScroll>
-            <ul className="ep-cards">
-              {list.map((p) => (
-                <li key={p.exam_period_id} className="ep-card">
-                  <div className="ep-card-head"><Link className="ep-card-name" href={href(p)}>{p.title}</Link><PeriodState p={p} /></div>
-                  <span className="muted">{formatDate(p.start_date)} ~ {formatDate(p.end_date)} · 반 {p.class_count} · 학생 {p.student_count} · 휴강 {p.suspended_count}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : (
-          <div className="card">
-            <EmptyState title="시험대비 기간이 없습니다" action={<button type="button" className="btn" onClick={() => setCreating(true)}>새 시험대비 기간</button>}>
-              {PERIOD_HELP} 학교 시험 일정을 먼저 입력해 두면 학생별 복귀일이 자동으로 채워집니다.
-            </EmptyState>
-          </div>
-        )}
-      </Async>
-      {creating ? <PeriodForm onClose={() => setCreating(false)} onSaved={(row) => router.push(`/exams/periods/${row.exam_period_id}`)} /> : null}
-    </>
-  );
-}
-
-function ExamsView() {
-  const tab = useTab(TABS);
-  const tabs = <Tabs tabs={TABS} current={tab} />;
-  return (
-    <div className="exams-page">
-      <TabPanel tabKey="schedule" current={tab}><ScheduleTab tabs={tabs} /></TabPanel>
-      <TabPanel tabKey="periods" current={tab}><PeriodsTab tabs={tabs} /></TabPanel>
-    </div>
-  );
-}
-
 export default function ExamsPage() {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <ExamsView />
+      <div className="exams-page">
+        <ScheduleTab />
+      </div>
     </Suspense>
   );
 }

@@ -568,7 +568,12 @@ LMS.classMeetsOnDate = function (cls, isoDate, examPeriods) {
   var type = LMS.toStr(cls.class_type);
   if (type === '시험대비') {
     var period = LMS.findById(examPeriods || [], 'exam_period_id', cls.exam_period_id);
-    return LMS.examPeriodCovers(period, isoDate);
+    if (!LMS.examPeriodCovers(period, isoDate)) return false;
+    // Shared periods can be wider than one class: clamp to the class’s own range when set.
+    var examStart = LMS.toStr(cls.start_date);
+    var examEnd = LMS.toStr(cls.end_date);
+    if (examStart && examEnd) return LMS.inRange(isoDate, examStart, examEnd);
+    return true;
   }
   if (type === '특강') {
     var start = LMS.toStr(cls.start_date);
@@ -1562,27 +1567,28 @@ LMS.validateClassInput = function (data, isUpdate) {
     out.class_type = classType;
   }
   var resolvedType = out.class_type;
-  if (resolvedType === '특강') {
-    var specialStart = LMS.toStr(data.start_date);
-    var specialEnd = LMS.toStr(data.end_date);
-    if (!LMS.isIsoDate(specialStart) || !LMS.isIsoDate(specialEnd)) {
-      throw new Error('특강 시작일과 종료일을 입력해 주세요.');
+  if (resolvedType === '특강' || resolvedType === '시험대비') {
+    var rangeLabel = resolvedType === '특강' ? '특강' : '시험대비';
+    var rangeStart = LMS.toStr(data.start_date);
+    var rangeEnd = LMS.toStr(data.end_date);
+    if (!LMS.isIsoDate(rangeStart) || !LMS.isIsoDate(rangeEnd)) {
+      throw new Error(rangeLabel + ' 시작일과 종료일을 입력해 주세요.');
     }
-    if (specialStart > specialEnd) throw new Error('특강 종료일은 시작일 이후여야 합니다.');
-    out.start_date = specialStart;
-    out.end_date = specialEnd;
+    if (rangeStart > rangeEnd) throw new Error(rangeLabel + ' 종료일은 시작일 이후여야 합니다.');
+    out.start_date = rangeStart;
+    out.end_date = rangeEnd;
   } else if (resolvedType) {
     out.start_date = '';
     out.end_date = '';
   } else if (has('start_date') || has('end_date')) {
-    var rangeStart = LMS.toStr(data.start_date);
-    var rangeEnd = LMS.toStr(data.end_date);
-    if (!LMS.isIsoDate(rangeStart) || !LMS.isIsoDate(rangeEnd)) {
+    var legacyStart = LMS.toStr(data.start_date);
+    var legacyEnd = LMS.toStr(data.end_date);
+    if (!LMS.isIsoDate(legacyStart) || !LMS.isIsoDate(legacyEnd)) {
       throw new Error('특강 시작일과 종료일을 입력해 주세요.');
     }
-    if (rangeStart > rangeEnd) throw new Error('특강 종료일은 시작일 이후여야 합니다.');
-    out.start_date = rangeStart;
-    out.end_date = rangeEnd;
+    if (legacyStart > legacyEnd) throw new Error('특강 종료일은 시작일 이후여야 합니다.');
+    out.start_date = legacyStart;
+    out.end_date = legacyEnd;
   }
   ['exam_period_id', 'target_school', 'target_grade'].forEach(function (key) {
     if (has(key) || !isUpdate) out[key] = LMS.toStr(data[key]);

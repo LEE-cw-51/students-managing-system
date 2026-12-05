@@ -164,7 +164,8 @@ var ASSIGNMENTS_PUBLIC = Object.keys(ASSIGNMENTS_BAG).filter(function (k) {
   return k !== 'addTempAssignment';
 });
 
-var EXAM_PERIODS_PUBLIC = Object.keys(EXAM_PERIODS_BAG);
+/** Browser allowlist: period writers stay bag-only except suspend (class UI). */
+var EXAM_PERIODS_PUBLIC = ['setPeriodSuspendedClasses'];
 
 var CLASS_DAY_PUBLIC = [
   'getTodayClassSession',
@@ -182,8 +183,6 @@ var VIEWS_PUBLIC = [
   'getClassTrend',
   'getDailyReportBoard',
   'getDailyReportClasses',
-  'getExamPeriodDetail',
-  'getExamPeriods',
   'getMonthlyReportBoard',
   'getSchoolExams',
   'getSchoolOptions',
@@ -194,8 +193,7 @@ var VIEWS_PUBLIC = [
   'getStudentOverview',
   'getStudentReports',
   'getTodayBoard',
-  'getCalendarView',
-  'proposeExamGroups'
+  'getCalendarView'
 ];
 
 var PLANNER_PUBLIC = [

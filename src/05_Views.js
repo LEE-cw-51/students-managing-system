@@ -530,6 +530,8 @@ LMS.createViews = function (ctx) {
     var students = table('Students');
     var classes = table('Classes');
     var placements = ctx.assignments.classPlacements(classId, today);
+    var isExamClass = LMS.toStr(cls.class_type) === '시험대비';
+    var period = isExamClass && cls.exam_period_id ? ctx.periods.find(cls.exam_period_id) : null;
     var row = function (r, active) {
       var s = LMS.findById(students, 'student_id', r.student_id) || {};
       var source = r.source_class_id ? LMS.findById(classes, 'class_id', r.source_class_id) : null;
@@ -545,6 +547,7 @@ LMS.createViews = function (ctx) {
         end_date: r.end_date,
         rel_status: r.status,
         assignment_type: LMS.toStr(r.assignment_type) || '정규',
+        source_class_id: LMS.toStr(r.source_class_id),
         source_class_name: source ? source.class_name : '',
         active: active,
         removable: ctx.relRemovable ? ctx.relRemovable(r) : false,
@@ -567,8 +570,34 @@ LMS.createViews = function (ctx) {
       });
     };
     var sorter = function (a, b) { return LMS.toStr(a.name).localeCompare(LMS.toStr(b.name), 'ko'); };
+    var examDates = {};
+    var suspended = [];
+    if (period) {
+      LMS.suspendedClassIds(period).forEach(function (id) {
+        var c = LMS.findById(classes, 'class_id', id);
+        suspended.push({ class_id: id, class_name: c ? c.class_name : id });
+      });
+      activeStudents_().forEach(function (s) {
+        var key = LMS.schoolGroupKey(s.school, s.grade);
+        if (key && !(key in examDates)) examDates[key] = ctx.periods.schoolExamLastDay(period, key);
+      });
+    }
     return {
       class_name: cls.class_name,
+      class_type: LMS.toStr(cls.class_type) || '정규',
+      class_id: LMS.toStr(cls.class_id),
+      exam_period_id: LMS.toStr(cls.exam_period_id),
+      period: period ? {
+        exam_period_id: period.exam_period_id,
+        title: period.title,
+        start_date: period.start_date,
+        end_date: period.end_date,
+        state: ctx.periods.state(period, today)
+      } : null,
+      class_start_date: LMS.toStr(cls.start_date) || (period ? period.start_date : ''),
+      class_end_date: LMS.toStr(cls.end_date) || (period ? period.end_date : ''),
+      suspended: suspended,
+      exam_dates: examDates,
       current: build(placements.current, true).sort(sorter),
       // Booked to start later (e.g. a move dated next week): not attending yet, not past either.
       upcoming: build(placements.upcoming, false).sort(sorter),

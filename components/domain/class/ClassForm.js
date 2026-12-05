@@ -68,7 +68,9 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
   const isEdit = !!form.class_id;
   const isExamClass = (form.class_type || '정규') === '시험대비';
   const isSpecial = (form.class_type || '정규') === '특강';
-  const canPickType = !isExamClass;
+  const needsDates = isSpecial || isExamClass;
+  // New classes can pick 정규/특강/시험대비; once 시험대비, do not switch types (same as before).
+  const canPickType = !isEdit || !isExamClass;
   const timeline = (initial && initial.textbook_timeline) || [];
   const storedTextbook = String((initial && initial.textbook) || '').trim();
   const textbookChanged = isEdit && form.textbook.trim() !== storedTextbook;
@@ -88,14 +90,14 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
         target: `[aria-label="${scheduleProblem.day}요일 ${scheduleProblem.start ? '종료' : '시작'} 시간"]`
       };
     }
-    if (isSpecial && !form.start_date) {
-      return { key: 'start_date', message: '특강 시작일을 입력해 주세요.', target: '[name="start_date"]' };
+    if (needsDates && !form.start_date) {
+      return { key: 'start_date', message: `${isExamClass ? '시험대비' : '특강'} 시작일을 입력해 주세요.`, target: '[name="start_date"]' };
     }
-    if (isSpecial && !form.end_date) {
-      return { key: 'end_date', message: '특강 종료일을 입력해 주세요.', target: '[name="end_date"]' };
+    if (needsDates && !form.end_date) {
+      return { key: 'end_date', message: `${isExamClass ? '시험대비' : '특강'} 종료일을 입력해 주세요.`, target: '[name="end_date"]' };
     }
-    if (isSpecial && form.start_date && form.end_date && form.start_date > form.end_date) {
-      return { key: 'end_date', message: '특강 종료일은 시작일 이후여야 합니다.', target: '[name="end_date"]' };
+    if (needsDates && form.start_date && form.end_date && form.start_date > form.end_date) {
+      return { key: 'end_date', message: `${isExamClass ? '시험대비' : '특강'} 종료일은 시작일 이후여야 합니다.`, target: '[name="end_date"]' };
     }
     if (unitProblem !== -1) {
       return {
@@ -131,10 +133,10 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
         ...(askTextbookStart ? { textbook_started_on: form.textbook_started_on } : {}),
         curriculum: form.curriculum.filter((u) => u.title.trim()).map((u) => ({ ...u, title: u.title.trim(), sessions: Number(u.sessions) }))
       };
-      if (canPickType) {
-        payload.class_type = isSpecial ? '특강' : '정규';
-        payload.start_date = isSpecial ? form.start_date : '';
-        payload.end_date = isSpecial ? form.end_date : '';
+      if (canPickType || isExamClass) {
+        payload.class_type = isExamClass ? '시험대비' : isSpecial ? '특강' : '정규';
+        payload.start_date = needsDates ? form.start_date : '';
+        payload.end_date = needsDates ? form.end_date : '';
       }
       if (isEdit) {
         payload.current_progress = form.current_progress || '';
@@ -216,7 +218,7 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
             <div className="field">
               <span className="cf-label" id={`${formId}-type`}>반 종류</span>
               <div className="segmented" role="group" aria-labelledby={`${formId}-type`}>
-                {[['정규', '정규'], ['특강', '특강']].map(([v, label]) => (
+                {[['정규', '정규'], ['특강', '특강']].concat(isEdit ? [] : [['시험대비', '시험대비']]).map(([v, label]) => (
                   <button key={v} type="button" aria-pressed={(form.class_type || '정규') === v}
                     onClick={() => setForm((f) => ({ ...f, class_type: v, ...(v === '정규' ? { start_date: '', end_date: '' } : {}) }))}>
                     {label}
@@ -224,15 +226,18 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
                 ))}
               </div>
               {isSpecial ? <p className="hint">단기 특강은 정규 반과 병행합니다. 기간 안의 수업 요일만 일정에 잡힙니다.</p> : null}
+              {isExamClass ? <p className="hint">이 기간만 수업하고, 학생은 끝나면 원래 반으로 돌아갑니다.</p> : null}
             </div>
+          ) : isExamClass ? (
+            <p className="hint">시험대비 반입니다. 이 기간만 수업하고, 학생은 끝나면 원래 반으로 돌아갑니다.</p>
           ) : null}
-          {isSpecial ? (
+          {needsDates ? (
             <div className="cf-row">
-              <Field label="특강 시작일 *" error={errorFor('start_date')}>{(id) => (
+              <Field label={`${isExamClass ? '시험대비' : '특강'} 시작일 *`} error={errorFor('start_date')}>{(id) => (
                 <input id={id} name="start_date" type="date" value={form.start_date || ''} onChange={set('start_date')}
                   aria-invalid={errorFor('start_date') ? 'true' : undefined} />
               )}</Field>
-              <Field label="특강 종료일 *" error={errorFor('end_date')}>{(id) => (
+              <Field label={`${isExamClass ? '시험대비' : '특강'} 종료일 *`} error={errorFor('end_date')}>{(id) => (
                 <input id={id} name="end_date" type="date" value={form.end_date || ''} onChange={set('end_date')}
                   aria-invalid={errorFor('end_date') ? 'true' : undefined} />
               )}</Field>

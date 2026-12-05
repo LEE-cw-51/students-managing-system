@@ -1,7 +1,8 @@
 /**
  * 시험대비 기간 (ExamPeriods rows): which classes are the period's exam-prep classes, which regular
  * classes it suspends, and when each suspended class resumes. Every write to ExamPeriods rows goes
- * through here; placements (StudentClasses) are written only by the assignment module.
+ * through here. Class rows go through Classes.createClass; placements through Assignments.addTemp.
+ * createClasses/applyGroups remain as compat/agent shims over those seams (not the UI write path).
  * Resume dates: Assignments notifies via onPlacementChanged; createService binds that port to
  * recomputeResume after both modules exist (Service is composition root, not a glue leak of the
  * two roster concepts — ADR-0001). Terms follow GLOSSARY.md (시험대비 반, 휴강 반, 마지막 휴강일, 복귀일).
@@ -15,7 +16,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
 
 /**
  * ctx: { table(name) → rows, saveTable(name, rows), today() → 'YYYY-MM-DD', now() → timestamp,
- * nextIds(prefix, count), assignments (02_Assignments.js), requireStudent(id) → row or throws }.
+ * nextIds(prefix, count), assignments (02_Assignments.js), requireStudent(id) → row or throws,
+ * createClass(data)? → Classes.createClass (compat createClasses/applyGroups; late-bound) }.
  * Queries read the tables again on every call. Commands throw a Korean message; callers run them
  * inside the service transaction. check.<command> answers whether a command would go through,
  * with the message it would throw ('' when it would).
@@ -24,6 +26,11 @@ LMS.createExamPeriods = function (ctx) {
   var table = ctx.table;
   var saveTable = ctx.saveTable;
   var assignments = ctx.assignments;
+
+  function createClassRow(data) {
+    if (!ctx.createClass) throw new Error('시험대비 반을 만들 수 없습니다.');
+    return ctx.createClass(data);
+  }
 
   var NO_PERIOD = '시험대비 기간을 찾을 수 없습니다.';
   var HAS_LESSONS = '수업 기록이 있는 시험대비 기간은 삭제할 수 없습니다. ‘기간 마감’을 쓰세요.';
@@ -185,6 +192,142 @@ LMS.createExamPeriods = function (ctx) {
 
   // ----- Commands -----
 
+  /** Open periods: not closed (종료) or cancelled. */
+  function isOpenPeriod(period) {
+    var st = LMS.toStr(period && period.status);
+    return st !== '종료' && st !== '취소';
+  }
+
+  /** Default title from the start month, e.g. "3월 시험대비". */
+  function titleForRange(startDate) {
+    var m = Number(String(startDate || '').slice(5, 7));
+    return (m ? m + '월 ' : '') + '시험대비';
+  }
+
+  /** Korean calendar heuristic from the end month: 4·5·9·10 → 중간, 6·7·11·12 → 기말. */
+  function guessExamType(startDate, endDate) {
+    var m = Number(String(endDate || startDate || '').slice(5, 7));
+    if ([4, 5, 9, 10].indexOf(m) !== -1) return '중간';
+    if ([6, 7, 11, 12].indexOf(m) !== -1) return '기말';
+    return '';
+  }
+
+  /** Mar–Aug → 1학기, Sep–Feb → 2학기. */
+  function guessExamSemester(startDate, endDate) {
+    var m = Number(String(endDate || startDate || '').slice(5, 7));
+    if (!m) return '';
+    return (m >= 3 && m <= 8) ? '1' : '2';
+  }
+
+  /** Nearest overlapping SchoolExam's year/semester/type (기타 type ignored). */
+  function metaFromOverlappingExams(start, end) {
+    if (!LMS.schoolExams || !LMS.schoolExams.lastDay) return null;
+    var rows = table('SchoolExams').filter(function (x) {
+      if (!x.exam_date) return false;
+      var last = LMS.schoolExams.lastDay(x);
+      return x.exam_date <= end && last >= start;
+    }).sort(function (a, b) {
+      var da = Math.abs(LMS.daysBetween(LMS.schoolExams.lastDay(a), end));
+      var db = Math.abs(LMS.daysBetween(LMS.schoolExams.lastDay(b), end));
+      return da - db || LMS.toStr(a.exam_date).localeCompare(LMS.toStr(b.exam_date));
+    });
+    var best = rows[0];
+    if (!best) return null;
+    var type = LMS.toStr(best.exam_type);
+    return {
+      exam_year: LMS.toStr(best.school_year),
+      exam_semester: LMS.toStr(best.semester),
+      exam_type: type === '기타' ? '' : type
+    };
+  }
+
+  /** Class hint + overlapping exams + calendar → year/semester/type for schoolExamLastDay. */
+  function resolveExamMeta(start, end, hint) {
+    hint = hint || {};
+    var fromExams = metaFromOverlappingExams(start, end) || {};
+    var year = LMS.toStr(hint.exam_year) || LMS.toStr(hint.school_year) ||
+      fromExams.exam_year || start.slice(0, 4);
+    var semester = LMS.toStr(hint.exam_semester) || LMS.toStr(hint.semester) ||
+      fromExams.exam_semester || guessExamSemester(start, end);
+    var type = LMS.toStr(hint.exam_type) || fromExams.exam_type || guessExamType(start, end);
+    if (type && LMS.SCHOOL_EXAM_TYPES.indexOf(type) === -1) type = '';
+    if (semester && ['1', '2'].indexOf(semester) === -1) semester = '';
+    return { exam_year: year, exam_semester: semester, exam_type: type };
+  }
+
+  /** Blank period fields are wildcards; filled ones must equal the resolved meta. */
+  function metaCompatible(period, meta) {
+    if (meta.exam_year && period.exam_year && LMS.toStr(period.exam_year) !== meta.exam_year) return false;
+    if (meta.exam_semester && period.exam_semester && LMS.toStr(period.exam_semester) !== meta.exam_semester) return false;
+    if (meta.exam_type && period.exam_type && LMS.toStr(period.exam_type) !== meta.exam_type) return false;
+    return true;
+  }
+
+  function metaScore(period, meta) {
+    var score = 0;
+    if (meta.exam_type && LMS.toStr(period.exam_type) === meta.exam_type) score += 8;
+    if (meta.exam_year && LMS.toStr(period.exam_year) === meta.exam_year) score += 4;
+    if (meta.exam_semester && LMS.toStr(period.exam_semester) === meta.exam_semester) score += 2;
+    return score;
+  }
+
+  /**
+   * Find an open ExamPeriod whose dates overlap [start, end], or create one.
+   * hint: { school_year?, semester?, exam_year?, exam_semester?, exam_type? } from the class.
+   * Prefers a period with compatible exam metadata; fills blank meta on reuse; sets meta on create
+   * so schoolExamLastDay can distinguish midterm vs final when both overlap the window.
+   * Expands the reused period when the new range sticks out past its ends.
+   */
+  function findOrCreateForDates(startDate, endDate, hint) {
+    var start = LMS.toStr(startDate);
+    var end = LMS.toStr(endDate);
+    if (!LMS.isIsoDate(start) || !LMS.isIsoDate(end) || end < start) {
+      throw new Error('시험대비 시작일과 종료일을 입력해 주세요.');
+    }
+    var meta = resolveExamMeta(start, end, hint);
+    var open = table('ExamPeriods').filter(isOpenPeriod).filter(function (p) {
+      return LMS.rangesOverlap(p.start_date, p.end_date, start, end) && metaCompatible(p, meta);
+    }).sort(function (a, b) {
+      return metaScore(b, meta) - metaScore(a, meta) ||
+        LMS.toStr(a.start_date).localeCompare(LMS.toStr(b.start_date)) ||
+        LMS.toStr(a.exam_period_id).localeCompare(LMS.toStr(b.exam_period_id));
+    });
+    var hit = open[0];
+    if (hit) {
+      var nextStart = start < hit.start_date ? start : hit.start_date;
+      var nextEnd = end > hit.end_date ? end : hit.end_date;
+      var nextYear = LMS.toStr(hit.exam_year) || meta.exam_year;
+      var nextSem = LMS.toStr(hit.exam_semester) || meta.exam_semester;
+      var nextType = LMS.toStr(hit.exam_type) || meta.exam_type;
+      if (nextStart !== hit.start_date || nextEnd !== hit.end_date ||
+          nextYear !== LMS.toStr(hit.exam_year) || nextSem !== LMS.toStr(hit.exam_semester) ||
+          nextType !== LMS.toStr(hit.exam_type)) {
+        save({
+          exam_period_id: hit.exam_period_id,
+          title: hit.title,
+          start_date: nextStart,
+          end_date: nextEnd,
+          exam_year: nextYear,
+          exam_semester: nextSem,
+          exam_type: nextType,
+          memo: hit.memo
+        });
+      }
+      if (LMS.toStr(find(hit.exam_period_id).status) === '준비') markInProgress(hit.exam_period_id);
+      return find(hit.exam_period_id);
+    }
+    var created = save({
+      title: titleForRange(start),
+      start_date: start,
+      end_date: end,
+      exam_year: meta.exam_year,
+      exam_semester: meta.exam_semester,
+      exam_type: meta.exam_type
+    });
+    markInProgress(created.exam_period_id);
+    return find(created.exam_period_id);
+  }
+
   function save(data) {
     var input = LMS.validateExamPeriodInput(data);
     var rows = table('ExamPeriods');
@@ -212,14 +355,13 @@ LMS.createExamPeriods = function (ctx) {
     return find(row.exam_period_id);
   }
 
-  /** Checked placements of each group (with students), in input order. */
+  /** Checked placements of each group (with students), in input order. Omitted end_date → addTemp default. */
   function preparePlacements(period, groups) {
     var seen = {};
     return groups.map(function (g) {
       var name = LMS.toStr(g.class_name);
       if (!name) throw new Error('시험대비 반 이름을 입력해 주세요.');
       var gStart = LMS.toStr(g.start_date) || period.start_date;
-      var gEnd = LMS.toStr(g.end_date) || period.end_date;
       var students = g.students.map(function (st) {
         var sid = LMS.toStr(st.student_id);
         var stu = ctx.requireStudent(sid);
@@ -227,13 +369,17 @@ LMS.createExamPeriods = function (ctx) {
         if (seen[sid]) throw new Error('같은 학생이 두 반에 들어 있습니다.');
         seen[sid] = true;
         var start = LMS.toStr(st.start_date) || gStart;
-        var end = LMS.toStr(st.end_date) || gEnd;
-        if (!LMS.isIsoDate(start) || !LMS.isIsoDate(end) || end < start) throw new Error(name + ': 날짜를 확인해 주세요.');
-        if (start < period.start_date || end > period.end_date) throw new Error(name + ': 날짜는 시험대비 기간 안이어야 합니다.');
-        assignments.assertNoTempOverlap(sid, start, end);
+        var end = LMS.toStr(st.end_date);
+        if (!LMS.isIsoDate(start)) throw new Error(name + ': 날짜를 확인해 주세요.');
+        if (start < period.start_date || start > period.end_date) throw new Error(name + ': 날짜는 시험대비 기간 안이어야 합니다.');
+        if (end) {
+          if (!LMS.isIsoDate(end) || end < start) throw new Error(name + ': 날짜를 확인해 주세요.');
+          if (end > period.end_date) throw new Error(name + ': 날짜는 시험대비 기간 안이어야 합니다.');
+          assignments.assertNoTempOverlap(sid, start, end);
+        }
         return {
           student_id: sid,
-          source_class_id: LMS.toStr(st.source_class_id) || assignments.regularClassIdsDuring(sid, start, end)[0] || '',
+          source_class_id: LMS.toStr(st.source_class_id),
           start_date: start,
           end_date: end
         };
@@ -242,15 +388,15 @@ LMS.createExamPeriods = function (ctx) {
     });
   }
 
-  /** Validated row for a new exam-prep class of the period (not saved yet). */
-  function newExamClass(period, pg) {
+  /** Fields for Classes.createClass (pinned to this period). */
+  function examClassPayload(period, pg) {
     var schedule = LMS.normalizeSchedule(pg.group.schedule);
     if (!schedule.length) throw new Error(pg.name + ': 수업 요일과 시간을 입력해 주세요.');
     schedule.forEach(function (sl) {
       if (!sl.start || !sl.end) throw new Error(pg.name + ': ' + sl.day + '요일 시간을 입력해 주세요.');
     });
     var grade = LMS.toStr(pg.group.target_grade);
-    var input = LMS.validateClassInput({
+    return {
       class_name: pg.name,
       grade: grade,
       teacher: LMS.toStr(pg.group.teacher),
@@ -258,13 +404,13 @@ LMS.createExamPeriods = function (ctx) {
       semester: LMS.toStr(period.exam_semester),
       schedule: schedule,
       class_type: '시험대비',
+      start_date: LMS.toStr(pg.group.start_date) || period.start_date,
+      end_date: LMS.toStr(pg.group.end_date) || period.end_date,
       exam_period_id: period.exam_period_id,
       target_school: LMS.toStr(pg.group.target_school),
       target_grade: grade,
       status: '운영'
-    }, false);
-    delete input.schedule_from_legacy;
-    return input;
+    };
   }
 
   /** Flip 준비 → 진행 on first exam-prep write for the period. */
@@ -280,8 +426,8 @@ LMS.createExamPeriods = function (ctx) {
   }
 
   /**
-   * Create empty exam-prep classes (no students). Names must be unused in the period.
-   * First create flips status 준비→진행.
+   * Compat/agent: empty exam-prep classes via Classes.createClass (pinned period).
+   * Prefer UI/agent: Classes.createClass without a period id (findOrCreateForDates).
    * groups: [{ class_name, schedule, teacher?, target_school?, target_grade? }]
    */
   function createClasses(periodId, groups) {
@@ -291,33 +437,24 @@ LMS.createExamPeriods = function (ctx) {
     var existing = classes(period.exam_period_id);
     var taken = {};
     existing.forEach(function (c) { taken[LMS.examClassNameKey(c.class_name)] = true; });
-    var inputs = groups.map(function (g) {
+    var payloads = groups.map(function (g) {
       var name = LMS.toStr(g.class_name);
       if (!name) throw new Error('시험대비 반 이름을 입력해 주세요.');
       var key = LMS.examClassNameKey(name);
       if (taken[key]) throw new Error('‘' + key + '’ 이름의 시험대비 반이 이미 있습니다. 반 이름을 다르게 해 주세요.');
       taken[key] = true;
-      return newExamClass(period, { name: name, group: g, students: [] });
+      return examClassPayload(period, { name: name, group: g, students: [] });
     });
-    var ts = ctx.now();
-    var ids = ctx.nextIds('CLS', inputs.length);
-    var rows = table('Classes');
-    var created = inputs.map(function (input, i) {
-      var cls = Object.assign({}, input, { class_id: ids[i], created_at: ts, updated_at: ts });
-      rows.push(cls);
-      return cls;
-    });
-    saveTable('Classes', rows);
+    var created = payloads.map(function (payload) { return createClassRow(payload); });
     markInProgress(periodId);
     return { classes: created, period: find(periodId) };
   }
 
   /**
-   * Create exam-prep classes and their placements in one go. A group with class_id adds its students
-   * to that class of the period; any other group makes a new class, whose name must be unused in the
-   * period. suspended_class_ids, when given, replaces the suspended classes.
-   * plan: { groups: [{ class_id?, class_name, schedule, target_school, target_grade, teacher, start_date, end_date,
-   *          students: [{ student_id, source_class_id, start_date?, end_date? }] }], suspended_class_ids: [] }
+   * Compat/agent: create/place via Classes.createClass + Assignments.addTemp (same seams as UI).
+   * A group with class_id adds students to that class; otherwise creates a new class.
+   * Omitted student end_date uses Assignments default (school exam last day ∩ class range).
+   * plan: { groups: [...], suspended_class_ids?: [] }
    */
   function applyGroups(periodId, plan) {
     var period = requirePeriod(periodId);
@@ -327,7 +464,6 @@ LMS.createExamPeriods = function (ctx) {
     var existing = classes(period.exam_period_id);
     var taken = {};
     existing.forEach(function (c) { taken[LMS.examClassNameKey(c.class_name)] = true; });
-    // Check every group before anything is saved.
     var targets = preparePlacements(period, groups).map(function (pg) {
       var classId = LMS.toStr(pg.group.class_id);
       if (classId) {
@@ -338,18 +474,20 @@ LMS.createExamPeriods = function (ctx) {
       var key = LMS.examClassNameKey(pg.name);
       if (taken[key]) throw new Error('‘' + key + '’ 이름의 시험대비 반이 이미 있습니다. 반 이름을 다르게 해 주세요.');
       taken[key] = true;
-      return { input: newExamClass(period, pg), students: pg.students };
+      return { payload: examClassPayload(period, pg), students: pg.students };
     });
     var created = targets.map(function (t) {
-      var cls = t.cls;
-      if (!cls) {
-        var ts = ctx.now();
-        cls = Object.assign({}, t.input, { class_id: ctx.nextIds('CLS', 1)[0], created_at: ts, updated_at: ts });
-        var rows = table('Classes');
-        rows.push(cls);
-        saveTable('Classes', rows);
-      }
-      assignments.placeTemp(cls.class_id, t.students);
+      var cls = t.cls || createClassRow(t.payload);
+      t.students.forEach(function (st) {
+        var data = {
+          class_id: cls.class_id,
+          student_id: st.student_id,
+          start_date: st.start_date,
+          source_class_id: st.source_class_id
+        };
+        if (st.end_date) data.end_date = st.end_date;
+        assignments.addTemp(data);
+      });
       return cls;
     });
     var periods = table('ExamPeriods');
@@ -464,6 +602,7 @@ LMS.createExamPeriods = function (ctx) {
     suspendedOn: suspendedOn,
     schoolExamLastDay: schoolExamLastDay,
     save: save,
+    findOrCreateForDates: findOrCreateForDates,
     createClasses: createClasses,
     applyGroups: applyGroups,
     setSuspended: setSuspended,

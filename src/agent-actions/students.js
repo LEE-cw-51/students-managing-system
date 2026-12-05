@@ -566,7 +566,7 @@ var actions = {
   add_temp_assignment: {
     label: '시험대비 임시 배정',
     progress: '시험대비 배정 준비 중',
-    description: '재원생을 시험대비 반에 임시 배정합니다. 그 기간에는 원래 반 수업에서 빠집니다. 시험대비 반은 list_classes(class_type 시험대비)로 찾고, 날짜를 비우면 시험대비 기간 전체입니다.',
+    description: '재원생을 시험대비 반에 임시 배정합니다. 그 기간에는 원래 반 수업에서 빠집니다. 시험대비 반은 list_classes(class_type 시험대비)로 찾습니다. 종료일을 비우면 서버가 학교 시험 마지막 날(없으면 반 종료일)로 잡습니다.',
     destructive: false,
     parameters: {
       type: 'object',
@@ -574,7 +574,7 @@ var actions = {
         class_id: Object.assign({}, CLASS_ID, { description: '시험대비 반 ID' }),
         student_id: STUDENT_ID,
         start_date: DATE('시작일 (선택)'),
-        end_date: DATE('종료일 (선택)'),
+        end_date: DATE('종료일 (선택, 비우면 학교 시험 마지막 날)'),
         source_class_id: { type: 'string', description: '빠지는 원래 반 ID (선택, 비우면 다니는 정규 반)' }
       },
       required: ['class_id', 'student_id']
@@ -585,28 +585,36 @@ var actions = {
       var student = stuRow_(svc, args.student_id);
       var given = [stuStr_(args.start_date), stuStr_(args.end_date)].filter(Boolean);
       if (!given.every(LMS.isIsoDate)) throw new Error('날짜를 YYYY-MM-DD로 입력해 주세요.');
-      stuRefuse_(svc.assignments.check.addTemp({ class_id: cls.class_id, student_id: student.student_id, start_date: args.start_date, end_date: args.end_date }));
+      var planArgs = { class_id: cls.class_id, student_id: student.student_id };
+      if (stuStr_(args.start_date)) planArgs.start_date = args.start_date;
+      if (stuStr_(args.end_date)) planArgs.end_date = args.end_date;
+      if (stuStr_(args.source_class_id)) planArgs.source_class_id = stuClass_(svc, args.source_class_id).class_id;
+      stuRefuse_(svc.assignments.check.addTemp(planArgs));
       var period = LMS.findById(svc.table('ExamPeriods'), 'exam_period_id', cls.exam_period_id);
-      var start = stuStr_(args.start_date) || stuStr_(period.start_date);
-      var end = stuStr_(args.end_date) || stuStr_(period.end_date);
-      var out = { class_id: cls.class_id, student_id: student.student_id, start_date: start, end_date: end };
-      var source = '';
-      if (stuStr_(args.source_class_id)) {
-        out.source_class_id = stuClass_(svc, args.source_class_id).class_id;
-        source = LMS.agentClassName(svc.table, out.source_class_id);
-      } else {
-        source = stuClassNames_(svc, svc.assignments.openRegular(student.student_id)).join(', ');
-      }
+      var start = stuStr_(args.start_date) || stuStr_(cls.start_date) || stuStr_(period && period.start_date);
+      var endGiven = stuStr_(args.end_date);
+      var out = { class_id: cls.class_id, student_id: student.student_id, start_date: start };
+      if (endGiven) out.end_date = endGiven;
+      if (planArgs.source_class_id) out.source_class_id = planArgs.source_class_id;
+      var source = planArgs.source_class_id
+        ? LMS.agentClassName(svc.table, planArgs.source_class_id)
+        : stuClassNames_(svc, svc.assignments.openRegular(student.student_id)).join(', ');
+      var endLabel = endGiven || '학교 시험 마지막 날(또는 반 종료일)';
       return {
         args: out,
         target: { student_id: student.student_id, student_name: stuStr_(student.name), class_name: stuStr_(cls.class_name), date: start },
         before: '',
-        after: start + ' ~ ' + end,
-        text: student.name + ' → 시험대비 「' + cls.class_name + '」 임시 배정 ' + start + ' ~ ' + end + (source ? ' (그동안 ' + source + ' 수업에서 빠짐)' : '')
+        after: start + ' ~ ' + endLabel,
+        text: student.name + ' → 시험대비 「' + cls.class_name + '」 임시 배정 ' + start + ' ~ ' + endLabel + (source ? ' (그동안 ' + source + ' 수업에서 빠짐)' : '')
       };
     },
     run: function (svc, args) {
-      return svc.api.addTempAssignment(args);
+      args = args || {};
+      var out = { class_id: args.class_id, student_id: args.student_id };
+      if (stuStr_(args.start_date)) out.start_date = args.start_date;
+      if (stuStr_(args.end_date)) out.end_date = args.end_date;
+      if (stuStr_(args.source_class_id)) out.source_class_id = args.source_class_id;
+      return svc.api.addTempAssignment(out);
     },
     verify: function (svc, args, ran) {
       var rel = ran && ran.id ? stuRel_(svc, ran.id) : null;
