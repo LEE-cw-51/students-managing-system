@@ -231,6 +231,185 @@ describe('exam period module: commands', () => {
   });
 });
 
+describe('findOrCreateForDates and createClass auto-link', () => {
+  it('creates an open period, reuses overlap, and expands when the new range sticks out', () => {
+    const { periods, tables } = moduleOver({});
+    const a = periods.findOrCreateForDates('2026-11-02', '2026-11-20');
+    assert.equal(a.title, '11월 시험대비');
+    assert.equal(a.status, '진행');
+    assert.equal(tables.ExamPeriods.length, 1);
+    const b = periods.findOrCreateForDates('2026-11-10', '2026-11-15');
+    assert.equal(b.exam_period_id, a.exam_period_id);
+    assert.equal(tables.ExamPeriods.length, 1);
+    const c = periods.findOrCreateForDates('2026-11-01', '2026-11-25');
+    assert.equal(c.exam_period_id, a.exam_period_id);
+    assert.equal(c.start_date, '2026-11-01');
+    assert.equal(c.end_date, '2026-11-25');
+    assert.equal(c.status, '진행');
+  });
+
+  it('marks 준비 → 진행 when expanding an overlapping period', () => {
+    const { periods } = moduleOver({
+      ExamPeriods: [{
+        exam_period_id: 'P0', title: '대기', start_date: '2026-11-10', end_date: '2026-11-15',
+        status: '준비', suspended_class_ids: [], class_resume_dates: {}, created_at: '', updated_at: ''
+      }]
+    });
+    const expanded = periods.findOrCreateForDates('2026-11-01', '2026-11-25');
+    assert.equal(expanded.exam_period_id, 'P0');
+    assert.equal(expanded.start_date, '2026-11-01');
+    assert.equal(expanded.end_date, '2026-11-25');
+    assert.equal(expanded.status, '진행');
+  });
+
+  it('sets exam meta so midterm vs final pick the right schoolExamLastDay when both overlap', () => {
+    const api = LMS.createService(createMemoryStore({ today: '2026-10-20', now: '2026-10-20T09:00:00' }));
+    api.saveSchoolExam({
+      school_year: '2026', semester: '2', exam_type: '중간', school: '한빛중', grade: '중2',
+      exam_date: '2026-10-20', exam_end_date: '2026-10-22'
+    });
+    api.saveSchoolExam({
+      school_year: '2026', semester: '2', exam_type: '기말', school: '한빛중', grade: '중2',
+      exam_date: '2026-11-16', exam_end_date: '2026-11-18'
+    });
+    const finalCls = api.createClass({
+      class_name: '기말대비', class_type: '시험대비', school_year: '2026', semester: '2',
+      start_date: '2026-10-15', end_date: '2026-11-25', schedule: MON
+    });
+    const finalPeriod = api.getExamPeriods().find((p) => p.exam_period_id === finalCls.exam_period_id);
+    assert.equal(finalPeriod.exam_type, '기말');
+    assert.equal(finalPeriod.exam_year, '2026');
+    assert.equal(finalPeriod.exam_semester, '2');
+    const regular = api.createClass({ class_name: 'A반', grade: '중2', schedule: MON });
+    const stu = api.createStudent({
+      name: '가', grade: '중2', school: '한빛중', class_id: regular.class_id, enrollment_date: '2026-09-01'
+    });
+    const placed = api.addTempAssignment({ class_id: finalCls.class_id, student_id: stu.student_id });
+    assert.equal(placed.end_date, '2026-11-18', '기말 filter beats earlier overlapping 중간');
+
+    const midCls = api.createClass({
+      class_name: '중간대비', class_type: '시험대비', school_year: '2026', semester: '2',
+      start_date: '2026-10-01', end_date: '2026-10-25', schedule: TUE
+    });
+    const midPeriod = api.getExamPeriods().find((p) => p.exam_period_id === midCls.exam_period_id);
+    assert.equal(midPeriod.exam_type, '중간');
+    assert.notEqual(midCls.exam_period_id, finalCls.exam_period_id, 'incompatible exam_type → separate period');
+    const midStu = api.createStudent({
+      name: '나', grade: '중2', school: '한빛중', class_id: regular.class_id, enrollment_date: '2026-09-01'
+    });
+    const midPlaced = api.addTempAssignment({ class_id: midCls.class_id, student_id: midStu.student_id });
+    assert.equal(midPlaced.end_date, '2026-10-22');
+  });
+
+  it('shortening 시험대비 end_date clamps existing temp placements', () => {
+    const api = LMS.createService(createMemoryStore({ today: '2026-11-05', now: '2026-11-05T09:00:00' }));
+    const regular = api.createClass({ class_name: 'A반', grade: '중2', schedule: MON });
+    const stu = api.createStudent({
+      name: '가', grade: '중2', school: '한빛중', class_id: regular.class_id, enrollment_date: '2026-09-01'
+    });
+    const exam = api.createClass({
+      class_name: '대비반', class_type: '시험대비',
+      start_date: '2026-11-02', end_date: '2026-11-30', schedule: MON
+    });
+    const placed = api.addTempAssignment({
+      class_id: exam.class_id, student_id: stu.student_id, start_date: '2026-11-02', end_date: '2026-11-28'
+    });
+    assert.equal(placed.end_date, '2026-11-28');
+    api.updateClass({
+      class_id: exam.class_id, class_name: exam.class_name, class_type: '시험대비',
+      start_date: '2026-11-02', end_date: '2026-11-15', schedule: MON
+    });
+    const after = api.getClassMembers(exam.class_id).current[0];
+    assert.equal(after.end_date, '2026-11-15');
+  });
+
+  it('createClass for 시험대비 links exam_period_id and stores dates', () => {
+    const api = LMS.createService(createMemoryStore({ today: '2026-11-05', now: '2026-11-05T09:00:00' }));
+    const cls = api.createClass({
+      class_name: '중2 대비',
+      class_type: '시험대비',
+      start_date: '2026-11-02',
+      end_date: '2026-11-20',
+      schedule: MON
+    });
+    assert.equal(cls.class_type, '시험대비');
+    assert.equal(cls.start_date, '2026-11-02');
+    assert.equal(cls.end_date, '2026-11-20');
+    assert.ok(cls.exam_period_id);
+    const period = api.getExamPeriods().find((p) => p.exam_period_id === cls.exam_period_id);
+    assert.equal(period.start_date, '2026-11-02');
+    assert.equal(period.end_date, '2026-11-20');
+    const again = api.createClass({
+      class_name: '중3 대비',
+      class_type: '시험대비',
+      start_date: '2026-11-05',
+      end_date: '2026-11-18',
+      schedule: TUE
+    });
+    assert.equal(again.exam_period_id, cls.exam_period_id);
+  });
+
+  it('updateClass keeps/links exam_period_id for 시험대비 and refuses type switch away', () => {
+    const api = LMS.createService(createMemoryStore({ today: '2026-11-05', now: '2026-11-05T09:00:00' }));
+    const regular = api.createClass({ class_name: '정규', grade: '중2', schedule: MON });
+    const into = api.updateClass({
+      class_id: regular.class_id,
+      class_name: '정규→대비',
+      class_type: '시험대비',
+      start_date: '2026-11-02',
+      end_date: '2026-11-20',
+      schedule: MON
+    });
+    assert.equal(into.class_type, '시험대비');
+    assert.ok(into.exam_period_id);
+    const widened = api.updateClass({
+      class_id: into.class_id,
+      class_name: into.class_name,
+      class_type: '시험대비',
+      start_date: '2026-11-01',
+      end_date: '2026-11-25',
+      schedule: MON
+    });
+    assert.equal(widened.exam_period_id, into.exam_period_id);
+    const period = api.getExamPeriods().find((p) => p.exam_period_id === widened.exam_period_id);
+    assert.equal(period.start_date, '2026-11-01');
+    assert.equal(period.end_date, '2026-11-25');
+    assert.throws(() => api.updateClass({
+      class_id: into.class_id,
+      class_name: into.class_name,
+      class_type: '정규',
+      schedule: MON
+    }), /종류는 바꿀 수 없습니다/);
+  });
+
+  it('temp place + suspend from class APIs after auto-linked createClass', () => {
+    const api = LMS.createService(createMemoryStore({ today: '2026-11-05', now: '2026-11-05T09:00:00' }));
+    const regular = api.createClass({ class_name: 'A반', grade: '중2', weekday: '월', start_time: '18:00', end_time: '20:00' });
+    const s = api.createStudent({ name: '가', grade: '중2', school: '한빛중', class_id: regular.class_id, enrollment_date: '2026-09-01' });
+    const exam = api.createClass({
+      class_name: '대비반',
+      class_type: '시험대비',
+      start_date: '2026-11-02',
+      end_date: '2026-11-30',
+      schedule: MON
+    });
+    const placed = api.addTempAssignments({
+      class_id: exam.class_id,
+      students: [{ student_id: s.student_id, start_date: '2026-11-02' }]
+    });
+    assert.equal(placed.count, 1);
+    assert.equal(api.getClassMembers(exam.class_id).current[0].end_date, '2026-11-30', 'omitted end_date → class/period end');
+    api.setPeriodSuspendedClasses(exam.exam_period_id, [regular.class_id]);
+    const members = api.getClassMembers(exam.class_id);
+    assert.equal(members.class_type, '시험대비');
+    assert.equal(members.current.length, 1);
+    assert.equal(members.current[0].source_class_id, regular.class_id);
+    assert.deepEqual(members.suspended.map((c) => c.class_id), [regular.class_id]);
+    const listed = api.getClassList({ class_type: '시험대비' });
+    assert.ok(listed.some((c) => c.class_id === exam.class_id));
+  });
+});
+
 describe('exam period screens agree on 복귀일', () => {
   it('class list, class overview, today board and period detail show the same resume date', () => {
     const TODAY = '2026-11-09';

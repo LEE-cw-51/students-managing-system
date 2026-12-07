@@ -117,6 +117,17 @@ describe('date-based meetings and rosters', () => {
     assert.equal(LMS.classMeetsOnDate(exam, '2026-09-28', periods), false);
   });
 
+  it('clamps 시험대비 meetings to the class start/end when set (shared period may be wider)', () => {
+    const narrow = {
+      ...exam,
+      start_date: '2026-10-12',
+      end_date: '2026-10-13'
+    };
+    assert.equal(LMS.classMeetsOnDate(narrow, '2026-10-12', periods), true, 'inside class range');
+    assert.equal(LMS.classMeetsOnDate(narrow, '2026-10-05', periods), false, 'in period but before class start');
+    assert.equal(LMS.classMeetsOnDate(narrow, '2026-10-19', periods), false, 'in period but after class end');
+  });
+
   it('runs 특강 only inside its start/end window and ignores exam suspension', () => {
     const special = {
       class_id: 'CLS_S', status: '운영', class_type: '특강',
@@ -129,7 +140,7 @@ describe('date-based meetings and rosters', () => {
     assert.equal(LMS.classMeetsOnDate({ ...special, start_date: '', end_date: '' }, '2026-10-13', periods), false);
   });
 
-  it('validateClassInput requires a date range for 특강', () => {
+  it('validateClassInput requires a date range for 특강 and 시험대비', () => {
     const ok = LMS.validateClassInput({
       class_name: '단기특강', class_type: '특강',
       start_date: '2026-10-10', end_date: '2026-10-20',
@@ -142,6 +153,17 @@ describe('date-based meetings and rosters', () => {
       class_name: '단기특강', class_type: '특강',
       schedule: [{ day: '월', start: '18:00', end: '20:00' }]
     }, false), /특강 시작일/);
+    const exam = LMS.validateClassInput({
+      class_name: '대비', class_type: '시험대비',
+      start_date: '2026-11-02', end_date: '2026-11-20',
+      schedule: [{ day: '월', start: '18:00', end: '20:00' }]
+    }, false);
+    assert.equal(exam.class_type, '시험대비');
+    assert.equal(exam.start_date, '2026-11-02');
+    assert.throws(() => LMS.validateClassInput({
+      class_name: '대비', class_type: '시험대비',
+      schedule: [{ day: '월', start: '18:00', end: '20:00' }]
+    }, false), /시험대비 시작일/);
     const regular = LMS.validateClassInput({
       class_name: '정규반', class_type: '정규',
       start_date: '2026-10-10', end_date: '2026-10-20',

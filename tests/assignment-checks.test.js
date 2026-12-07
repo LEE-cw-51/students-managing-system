@@ -28,7 +28,8 @@ function setup() {
   const period = api.saveExamPeriod({ title: '2학기 중간', start_date: '2026-09-21', end_date: '2026-10-10' });
   const exam = api.createClass({
     class_name: '중2 중간대비', grade: '중2', weekday: '토', start_time: '10:00', end_time: '12:00',
-    class_type: '시험대비', exam_period_id: period.exam_period_id
+    class_type: '시험대비', start_date: '2026-09-21', end_date: '2026-10-10',
+    exam_period_id: period.exam_period_id
   }).class_id;
   const relOf = (sid, cid, status) => store.readTable('StudentClasses')
     .find((r) => r.student_id === sid && r.class_id === cid && r.status === (status || '현재')).id;
@@ -70,7 +71,7 @@ describe('assign: preview, check and write agree', () => {
     t.svc().archiveStudent(t.lee);
     assert.equal(assign(t, t.lee, t.B, '2026-09-15'), '퇴원한 학생은 반에 배정할 수 없습니다.');
     assert.equal(assign(t, t.hong, t.closed, '2026-09-15'), '종료된 반에는 배정할 수 없습니다.');
-    assert.equal(assign(t, t.hong, t.exam, '2026-09-15'), '시험대비 반은 시험 화면에서 편성해 주세요.');
+    assert.equal(assign(t, t.hong, t.exam, '2026-09-15'), '시험대비 반은 임시 편성으로 넣어 주세요.');
     assert.equal(assign(t, t.hong, t.A, '2026-09-15'), '이미 해당 반에 소속되어 있습니다.');
   });
 
@@ -113,7 +114,7 @@ describe('move: preview, check and write agree', () => {
     const t = setup();
     assert.equal(move(t, t.hong, t.A, '2026-09-15'), '지금 다니는 반과 같은 반입니다.');
     assert.equal(move(t, t.hong, t.closed, '2026-09-15'), '종료된 반으로는 옮길 수 없습니다.');
-    assert.equal(move(t, t.hong, t.exam, '2026-09-15'), '시험대비 반은 시험 화면에서 편성해 주세요.');
+    assert.equal(move(t, t.hong, t.exam, '2026-09-15'), '시험대비 반은 임시 편성으로 넣어 주세요.');
     // The preview used to drop the second sentence of this message.
     assert.equal(move(t, t.hong, t.B, '2026-03-01'),
       '이동일은 지금 반 시작일(2026-03-01) 다음 날부터 고를 수 있습니다. 잘못 넣은 배정이면 배정 삭제 후 다시 배정해 주세요.');
@@ -210,6 +211,37 @@ describe('exam-prep placements: preview, check and write agree', () => {
     assert.equal(end('2026-10-11'), '마지막 수업일은 시험대비 기간 안이어야 합니다.');
     assert.equal(passesAlike(t, 'end_temp_assignment', { rel_id: id, date: '2026-10-03' },
       (c) => c.endTemp(id, '2026-10-03'), (api) => api.endTempAssignment(id, '2026-10-03')).end_date, '2026-10-03');
+  });
+
+  it('omitting end_date defaults to class/period end when no school exam matches', () => {
+    const t = setup();
+    const row = t.svc().addTempAssignment({ class_id: t.exam, student_id: t.hong, start_date: '2026-09-21' });
+    assert.equal(row.end_date, '2026-10-10');
+  });
+
+  it('refuses temp dates outside the class range even when still inside the period', () => {
+    const t = setup();
+    const short = t.svc().createClass({
+      class_name: '짧은 대비', grade: '중2', weekday: '토', start_time: '10:00', end_time: '12:00',
+      class_type: '시험대비', start_date: '2026-09-25', end_date: '2026-10-05',
+      exam_period_id: t.svc().getClass(t.exam).exam_period_id
+    });
+    assert.equal(
+      addTemp(t, { class_id: short.class_id, student_id: t.hong, start_date: '2026-09-21', end_date: '2026-10-01' }),
+      '날짜는 시험대비 기간 안이어야 합니다.'
+    );
+    assert.equal(
+      addTemp(t, { class_id: short.class_id, student_id: t.hong, start_date: '2026-09-25', end_date: '2026-10-08' }),
+      '날짜는 시험대비 기간 안이어야 합니다.'
+    );
+    const ok = { class_id: short.class_id, student_id: t.hong, start_date: '2026-09-25', end_date: '2026-10-05' };
+    assert.equal(passesAlike(t, 'add_temp_assignment', ok, (c) => c.addTemp(ok), (api) => api.addTempAssignment(ok)).end_date, '2026-10-05');
+    const id = t.relOf(t.hong, short.class_id, '임시');
+    assert.equal(
+      refusesAlike(t, 'end_temp_assignment', { rel_id: id, date: '2026-10-08' },
+        (c) => c.endTemp(id, '2026-10-08'), (api) => api.endTempAssignment(id, '2026-10-08')),
+      '마지막 수업일은 시험대비 기간 안이어야 합니다.'
+    );
   });
 });
 

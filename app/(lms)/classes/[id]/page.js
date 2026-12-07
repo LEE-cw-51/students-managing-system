@@ -85,13 +85,12 @@ function Workspace() {
           || (boot.search.classes || []).find((c) => c.id === id)?.schedule_label
           || '';
         const studentCount = ov ? ov.roster.length : (cls.student_count ?? (cls.students || []).length);
-        const specialRange = cls.class_type === '특강' && cls.start_date && cls.end_date
+        const datedRange = (cls.class_type === '특강' || cls.class_type === '시험대비') && cls.start_date && cls.end_date
           ? `${cls.start_date}~${cls.end_date}`
           : '';
-        const meta = [schedule || '시간표 없음', specialRange, cls.grade, `학생 ${studentCount}명`].filter(Boolean).join(' · ');
-        const period = ov && ov.exam && ov.exam.period;
-        const back = cls.class_type === '시험대비' && cls.exam_period_id
-          ? { href: `/exams/periods/${cls.exam_period_id}`, label: `‹ ${(period && period.title) || '시험대비 기간'}` }
+        const meta = [schedule || '시간표 없음', datedRange, cls.grade, `학생 ${studentCount}명`].filter(Boolean).join(' · ');
+        const back = cls.class_type === '시험대비'
+          ? { href: '/classes?kind=시험대비', label: '‹ 시험대비 반' }
           : { href: '/classes', label: '‹ 반' };
         return (
           <>

@@ -136,6 +136,20 @@ describe('exam period planning material', () => {
     const ends = Object.fromEntries(detail.students.map((m) => [m.name, m.end_date]));
     assert.deepEqual(ends, { 김민준: '2026-11-11', 박지호: '2026-11-15', 윤지우: '2026-11-20' });
   });
+
+  it('omitting end_date still places each student by school exam last day ∩ class range', () => {
+    const t = setup();
+    const pickNames = ['김민준', '박지호', '윤지우'];
+    const cls = { class_name: '중2 서버기본반', schedule: [{ day: '금', start: '18:00', end: '20:00' }], start_date: '2026-11-02', end_date: '2026-11-20' };
+    const students = t.proposal.students.filter((s) => pickNames.includes(s.name));
+    const res = t.api.applyExamGroups(t.period.exam_period_id, {
+      groups: [{ ...cls, students: students.map((s) => ({ student_id: s.student_id, source_class_id: s.source_class_id, start_date: cls.start_date })) }],
+      suspended_class_ids: []
+    });
+    const detail = t.api.getExamPeriodDetail(t.period.exam_period_id).classes.find((c) => c.class_id === res.classes[0].class_id);
+    const ends = Object.fromEntries(detail.students.map((m) => [m.name, m.end_date]));
+    assert.deepEqual(ends, { 김민준: '2026-11-11', 박지호: '2026-11-15', 윤지우: '2026-11-20' });
+  });
 });
 
 describe('exam class lessons and daily reports', () => {
@@ -338,7 +352,8 @@ describe('same-name exam groups', () => {
     const all = [...hanbit.students, ...saesol.students].map((s) => s.student_id).sort();
     assert.deepEqual(roster(t, classId, '2026-11-02'), all);
     const ends = Object.fromEntries(detailClass(t, classId).students.map((m) => [m.student_id, m.end_date]));
-    saesol.students.forEach((s) => assert.equal(ends[s.student_id], s.end_date || saesol.end_date));
+    const classRange = { start_date: first.classes[0].start_date, end_date: first.classes[0].end_date };
+    saesol.students.forEach((s) => assert.equal(ends[s.student_id], studentEndDate(s, classRange)));
   });
 
   it('refuses a class_id that is not a class of the period', () => {

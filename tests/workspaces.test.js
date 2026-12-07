@@ -141,7 +141,8 @@ describe('exams, write mode, proposals and Claude connections stay in their work
 
   it('A cannot see or delete B exam periods', async () => {
     signIn(a);
-    assert.deepEqual((await callApi('getExamPeriods')).body.data, []);
+    // Period list/detail/delete are bag-only (not browser HTTP); cross-tenant HTTP stays denied.
+    assert.equal((await callApi('getExamPeriods')).body.ok, false);
     assert.equal((await callApi('getExamPeriodDetail', bPeriod.exam_period_id)).body.ok, false);
     assert.equal((await callApi('deleteExamPeriod', bPeriod.exam_period_id)).body.ok, false);
     assert.deepEqual(await bPeriods(), [bPeriod.exam_period_id]);

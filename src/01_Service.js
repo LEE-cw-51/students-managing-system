@@ -112,13 +112,18 @@ LMS.createService = function (store) {
     return table('ExamPeriods');
   }
 
-  // Placement → resume-date port: Assignments notifies; ExamPeriods binds after both exist
-  // so createService does not close over examPeriods before construction finishes.
+  // Late-bound ports: Assignments ↔ ExamPeriods ↔ Classes finish wiring after all three exist.
   var placementResume = {
     recompute: null,
     notify: function (periodId) {
       if (placementResume.recompute) placementResume.recompute(periodId);
     }
+  };
+  var examDayPort = {
+    last: function () { return ''; }
+  };
+  var classCreatePort = {
+    create: function () { throw new Error('시험대비 반을 만들 수 없습니다.'); }
   };
 
   var assignments = LMS.createAssignments({
@@ -127,7 +132,8 @@ LMS.createService = function (store) {
     today: function () { return store.today(); },
     now: now,
     nextIds: nextIds,
-    onPlacementChanged: function (periodId) { placementResume.notify(periodId); }
+    onPlacementChanged: function (periodId) { placementResume.notify(periodId); },
+    schoolExamLastDay: function (period, schoolKey) { return examDayPort.last(period, schoolKey); }
   });
 
   var examPeriods = LMS.createExamPeriods({
@@ -137,9 +143,11 @@ LMS.createService = function (store) {
     now: now,
     nextIds: nextIds,
     assignments: assignments,
-    requireStudent: requireStudent
+    requireStudent: requireStudent,
+    createClass: function (data) { return classCreatePort.create(data); }
   });
   placementResume.recompute = function (periodId) { examPeriods.recomputeResume(periodId); };
+  examDayPort.last = examPeriods.schoolExamLastDay;
 
   var settingsMod = LMS.createSettings({
     table: table,
@@ -262,6 +270,7 @@ LMS.createService = function (store) {
     assignments: assignments,
     examPeriods: examPeriods
   });
+  classCreatePort.create = classes.createClass;
 
   var classPlans = LMS.createClassPlans({
     table: table,

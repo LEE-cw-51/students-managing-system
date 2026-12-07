@@ -14,10 +14,11 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
 
 /**
  * ctx: { table(name) → rows, saveTable(name, rows), today() → 'YYYY-MM-DD', now() → timestamp,
- * nextIds(prefix, count), onPlacementChanged(periodId)? }. onPlacementChanged is the resume-date
- * notification port (legacy alias: resumeStale); called after a change that can move a period's
- * resume dates. Leave it out when no exam period module is attached. Every query reads the tables
- * again, so results follow saveTable and in-place row edits within the same service instance.
+ * nextIds(prefix, count), onPlacementChanged(periodId)?, schoolExamLastDay(period, schoolKey)? }.
+ * onPlacementChanged is the resume-date notification port; schoolExamLastDay (from ExamPeriods)
+ * fills omitted temp end dates. Leave either out when no exam period module is attached. Every
+ * query reads the tables again, so results follow saveTable and in-place row edits within the
+ * same service instance.
  * A blank date means today. Unknown ids give empty query results; commands throw. Callers run
  * commands inside the service transaction. check.<command> answers whether a command would go
  * through, with the message it would throw.
@@ -386,7 +387,7 @@ LMS.createAssignments = function (ctx) {
     if (!cls) return refused(NO_CLASS);
     if (LMS.toStr(student.status) === '퇴원') return refused('퇴원한 학생은 반에 배정할 수 없습니다.');
     if (LMS.toStr(cls.status) !== '운영') return refused('종료된 반에는 배정할 수 없습니다.');
-    if (LMS.toStr(cls.class_type) === '시험대비') return refused('시험대비 반은 시험 화면에서 편성해 주세요.');
+    if (LMS.toStr(cls.class_type) === '시험대비') return refused('시험대비 반은 임시 편성으로 넣어 주세요.');
     var start = LMS.toStr(data.start_date) || ctx.today();
     if (!LMS.isIsoDate(start)) return refused('반 시작일 형식이 올바르지 않습니다.');
     var exists = table('StudentClasses').some(function (r) {
@@ -424,7 +425,7 @@ LMS.createAssignments = function (ctx) {
 
   /** Why the regular assignment cannot start on `start`, or '' when it can. */
   function startProblem(rel, start) {
-    if (!rel || LMS.toStr(rel.status) === '임시') return '시험대비 임시 배정은 시험 화면에서 바꿔 주세요.';
+    if (!rel || LMS.toStr(rel.status) === '임시') return '시험대비 임시 배정은 반 상세에서 바꿔 주세요.';
     if (!LMS.isIsoDate(start)) return '시작일 형식이 올바르지 않습니다.';
     var end = LMS.toStr(rel.end_date);
     if (end && start > end) return '시작일은 이 배정의 마지막 수업일(' + end + ')보다 늦을 수 없습니다.';
@@ -521,7 +522,7 @@ LMS.createAssignments = function (ctx) {
     if (relId) {
       var byId = LMS.findById(table('StudentClasses'), 'id', relId);
       if (!byId || !same(byId.student_id, studentId)) return refused('반 배정 정보를 찾을 수 없습니다.');
-      if (LMS.toStr(byId.status) === '임시') return refused('시험대비 임시 배정은 시험 화면에서 바꿔 주세요.');
+      if (LMS.toStr(byId.status) === '임시') return refused('시험대비 임시 배정은 반 상세에서 바꿔 주세요.');
       if (LMS.toStr(byId.status) !== '현재') return refused('이미 끝난 반 배정입니다.');
       return { problem: '', rel: byId };
     }
@@ -542,7 +543,7 @@ LMS.createAssignments = function (ctx) {
     var cls = LMS.findById(table('Classes'), 'class_id', toClassId);
     if (!cls) return '옮겨 갈 반을 찾을 수 없습니다.';
     if (LMS.toStr(cls.status) !== '운영') return '종료된 반으로는 옮길 수 없습니다.';
-    if (LMS.toStr(cls.class_type) === '시험대비') return '시험대비 반은 시험 화면에서 편성해 주세요.';
+    if (LMS.toStr(cls.class_type) === '시험대비') return '시험대비 반은 임시 편성으로 넣어 주세요.';
     var already = openRegular(rel.student_id).some(function (r) { return same(r.class_id, toClassId); });
     if (already) return '이미 ' + cls.class_name + '에 다니고 있습니다.';
     if (start <= LMS.toStr(rel.start_date)) {
@@ -709,9 +710,31 @@ LMS.createAssignments = function (ctx) {
     data = data || {};
     var classId = LMS.toStr(data.class_id);
     requireClass(classId);
-    var ids = requireIds(data.student_ids, '추가할 학생을 골라 주세요.');
-    var done = forEachStudent(ids, '추가하지 않았습니다.', function (sid) {
-      return addTemp({ class_id: classId, student_id: sid, start_date: data.start_date, end_date: data.end_date });
+    var items;
+    if (Array.isArray(data.students) && data.students.length) {
+      items = data.students.map(function (st) {
+        return {
+          student_id: LMS.toStr(st.student_id),
+          start_date: LMS.toStr(st.start_date) || LMS.toStr(data.start_date),
+          end_date: LMS.toStr(st.end_date) || LMS.toStr(data.end_date),
+          source_class_id: LMS.toStr(st.source_class_id)
+        };
+      });
+    } else {
+      items = requireIds(data.student_ids, '추가할 학생을 골라 주세요.').map(function (sid) {
+        return { student_id: sid, start_date: data.start_date, end_date: data.end_date };
+      });
+    }
+    if (!items.length) throw new Error('추가할 학생을 골라 주세요.');
+    var done = forEachStudent(items.map(function (st) { return st.student_id; }), '추가하지 않았습니다.', function (sid) {
+      var st = items.filter(function (row) { return same(row.student_id, sid); })[0] || { student_id: sid };
+      return addTemp({
+        class_id: classId,
+        student_id: sid,
+        start_date: st.start_date,
+        end_date: st.end_date,
+        source_class_id: st.source_class_id
+      });
     });
     return { count: done.length };
   }
@@ -763,7 +786,7 @@ LMS.createAssignments = function (ctx) {
   function removePlan(data) {
     var row = LMS.findById(table('StudentClasses'), 'id', data && data.id);
     if (!row) return refused('반 배정 정보를 찾을 수 없습니다.');
-    if (LMS.toStr(row.status) === '임시') return refused('시험대비 임시 배정은 시험 화면에서 바꿔 주세요.');
+    if (LMS.toStr(row.status) === '임시') return refused('시험대비 임시 배정은 반 상세에서 바꿔 주세요.');
     if (!removable(row)) return refused('이 반에 수업 기록이나 숙제 체크가 있어 삭제할 수 없습니다. ‘반에서 빼기’를 써 주세요.');
     return { problem: '', row: row };
   }
@@ -848,6 +871,29 @@ LMS.createAssignments = function (ctx) {
     saveTable('StudentClasses', rels);
   }
 
+  /** Allowed temp dates: class start/end ∩ period start/end. */
+  function tempBounds(period, cls) {
+    var start = LMS.toStr(cls && cls.start_date) || period.start_date;
+    var end = LMS.toStr(cls && cls.end_date) || period.end_date;
+    if (period.start_date && start < period.start_date) start = period.start_date;
+    if (period.end_date && end > period.end_date) end = period.end_date;
+    return { start: start, end: end };
+  }
+
+  /**
+   * Default last day in the exam class: ExamPeriods.schoolExamLastDay ∩ class/period range.
+   * Callers omit end_date so this stays the only write-side rule (browser may still display).
+   */
+  function defaultTempEnd(period, cls, student) {
+    var bounds = tempBounds(period, cls);
+    var key = LMS.schoolGroupKey(student.school, student.grade);
+    var exam = (key && ctx.schoolExamLastDay) ? LMS.toStr(ctx.schoolExamLastDay(period, key)) : '';
+    if (!exam) return bounds.end;
+    if (bounds.start && exam < bounds.start) return bounds.end;
+    if (bounds.end && exam > bounds.end) return bounds.end;
+    return exam;
+  }
+
   function addTempPlan(data) {
     data = data || {};
     var cls = findClass(data.class_id);
@@ -859,9 +905,10 @@ LMS.createAssignments = function (ctx) {
     var stu = findStudent(sid);
     if (!stu) return refused(NO_STUDENT);
     if (LMS.toStr(stu.status) !== '재원') return refused(stu.name + ' 학생은 재원생이 아니라 편성할 수 없습니다.');
-    var start = LMS.toStr(data.start_date) || period.start_date;
-    var end = LMS.toStr(data.end_date) || period.end_date;
-    if (start < period.start_date || end > period.end_date || end < start) return refused('날짜는 시험대비 기간 안이어야 합니다.');
+    var bounds = tempBounds(period, cls);
+    var start = LMS.toStr(data.start_date) || bounds.start;
+    var end = LMS.toStr(data.end_date) || defaultTempEnd(period, cls, stu);
+    if (start < bounds.start || end > bounds.end || end < start) return refused('날짜는 시험대비 기간 안이어야 합니다.');
     var clash = tempOverlapProblem(sid, start, end);
     if (clash) return refused(clash);
     return { problem: '', cls: cls, period: period, student_id: sid, start: start, end: end };
@@ -901,7 +948,8 @@ LMS.createAssignments = function (ctx) {
     var d = LMS.toStr(date);
     if (!LMS.isIsoDate(d)) return refused('마지막 수업일을 입력해 주세요.');
     if (d < LMS.toStr(t.rel.start_date)) return refused('마지막 수업일이 시작일보다 빠릅니다. 배정을 빼려면 ‘제외’를 쓰세요.');
-    if (d > t.period.end_date) return refused('마지막 수업일은 시험대비 기간 안이어야 합니다.');
+    var bounds = tempBounds(t.period, t.cls);
+    if (d > bounds.end) return refused('마지막 수업일은 시험대비 기간 안이어야 합니다.');
     t.date = d;
     return t;
   }
@@ -939,6 +987,25 @@ LMS.createAssignments = function (ctx) {
       if (r.end_date < r.start_date) { r.end_date = r.start_date; changed = true; }
     });
     if (changed) saveTable('StudentClasses', rels);
+  }
+
+  /** Keep this class's temp placements inside class ∩ period (e.g. after shortening class end_date). */
+  function clampTempToClass(cls, period) {
+    if (!cls || !period) return;
+    var bounds = tempBounds(period, cls);
+    var cid = LMS.toStr(cls.class_id);
+    var rels = table('StudentClasses');
+    var changed = false;
+    rels.forEach(function (r) {
+      if (LMS.toStr(r.status) !== '임시' || LMS.toStr(r.class_id) !== cid) return;
+      if (!r.start_date || r.start_date < bounds.start) { r.start_date = bounds.start; changed = true; }
+      if (!r.end_date || r.end_date > bounds.end) { r.end_date = bounds.end; changed = true; }
+      if (r.end_date < r.start_date) { r.end_date = r.start_date; changed = true; }
+    });
+    if (changed) {
+      saveTable('StudentClasses', rels);
+      notifyPlacementChanged(period.exam_period_id);
+    }
   }
 
   /** Delete every assignment row in the classes (an exam period being deleted). */
@@ -1003,6 +1070,7 @@ LMS.createAssignments = function (ctx) {
     endTemp: endTemp,
     removeTemp: removeTemp,
     clampTempToPeriod: clampTempToPeriod,
+    clampTempToClass: clampTempToClass,
     dropForClasses: dropForClasses,
     syncExamPrep: syncExamPrep,
     forEachStudent: forEachStudent

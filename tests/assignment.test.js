@@ -96,8 +96,12 @@ describe('assigning', () => {
     const { api, b, s } = setup();
     api.closeClass(b.class_id);
     assert.throws(() => api.assignStudentToClass({ student_id: s.student_id, class_id: b.class_id }), /종료된 반/);
-    const exam = api.createClass({ class_name: '시험반', class_type: '시험대비' });
-    assert.throws(() => api.assignStudentToClass({ student_id: s.student_id, class_id: exam.class_id }), /시험 화면/);
+    const exam = api.createClass({
+      class_name: '시험반', class_type: '시험대비',
+      start_date: '2026-09-21', end_date: '2026-10-10',
+      weekday: '토', start_time: '10:00', end_time: '12:00'
+    });
+    assert.throws(() => api.assignStudentToClass({ student_id: s.student_id, class_id: exam.class_id }), /임시 편성/);
     const gone = api.createStudent({ name: '퇴원생', status: '퇴원' });
     const c = api.createClass({ class_name: 'D반' });
     assert.throws(() => api.assignStudentToClass({ student_id: gone.student_id, class_id: c.class_id }), /퇴원/);
