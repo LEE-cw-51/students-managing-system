@@ -28,11 +28,12 @@
 
 ## 3. Vercel 환경 변수
 
-- [x] **[코드 확인]** 코드가 읽는 환경 변수는 모두 `.env.example`에 있습니다(서버: `DATABASE_URL`, `AUTH_SECRET`, `ADMIN_EMAIL`, `LMS_PASSWORD`, `REQUIRE_ADMIN_2FA`, `LMS_TZ`, `AI_API_KEY`, `OPENAI_API_KEY`, `AI_MODEL`, `AI_BASE_URL`, `AI_HTTP_REFERER`, `AI_APP_NAME`, `ANTHROPIC_API_KEY`, `AGENT_MODEL`, `AGENT_RATE_LIMIT_PER_HOUR`, `MCP_RATE_LIMIT_PER_HOUR` / 개발: `LMS_STORE` / 스크립트: `ADMIN_PASSWORD` / 테스트: `TEST_DATABASE_URL`, `LIVE_AGENT_EVAL`). `.env.example`에는 실제 값이 없습니다.
+- [x] **[코드 확인]** 코드가 읽는 환경 변수는 모두 `.env.example`에 있습니다(서버: `DATABASE_URL`, `AUTH_SECRET`, `ADMIN_EMAIL`, `LMS_PASSWORD`, `REQUIRE_ADMIN_2FA`, `LMS_TZ`, `AI_API_KEY`, `OPENAI_API_KEY`, `AI_MODEL`, `AI_BASE_URL`, `AI_HTTP_REFERER`, `AI_APP_NAME`, `ANTHROPIC_API_KEY`, `AGENT_MODEL`, `AGENT_RATE_LIMIT_PER_HOUR`, `MCP_RATE_LIMIT_PER_HOUR`, `MATERIALS_GITHUB_TOKEN`, `MATERIALS_REPO`, `MATERIALS_WORKSPACE_ID` / 개발: `LMS_STORE` / 스크립트: `ADMIN_PASSWORD` / 테스트: `TEST_DATABASE_URL`, `LIVE_AGENT_EVAL`). `.env.example`에는 실제 값이 없습니다.
 - [x] **[코드 확인]** git이 추적하는 env 파일은 `.env.example` 하나뿐이고, 과거 커밋에도 `.env`·`.env.local`이 들어간 적이 없습니다. `.gitignore`가 `.env`, `.env.local`, `.env.*.local`을 막습니다.
 - [ ] **[사람 확인]** Vercel → Project → Settings → Environment Variables에서 `DATABASE_URL`, `AUTH_SECRET`, `AI_API_KEY`, `ANTHROPIC_API_KEY`가 **Sensitive**(값을 다시 볼 수 없는 암호화 변수)로 저장되어 있는지 확인합니다. 아니면 지우고 Sensitive로 다시 만듭니다.
 - [ ] **[사람 확인]** Production과 Preview 환경의 값을 나눕니다. Preview 배포가 운영 DB(`DATABASE_URL`)와 운영 `AUTH_SECRET`을 쓰지 않게 합니다.
 - [ ] **[사람 확인]** `LMS_STORE`, `TEST_DATABASE_URL`, `LIVE_AGENT_EVAL`은 Vercel에 넣지 않습니다. 첫 관리자를 만든 뒤에는 `ADMIN_EMAIL`, `LMS_PASSWORD`를 지웁니다.
+- [ ] **[사람 확인]** 수업 자료를 연동했다면 `MATERIALS_GITHUB_TOKEN`은 **Sensitive**로 저장하고, 자료 저장소 하나의 Contents 읽기 전용 fine-grained 토큰인지 확인합니다. 만료일을 적어 두고 갱신합니다.
 - [ ] **[사람 확인]** Vercel 팀 멤버를 최소화하고, 모든 멤버에게 2단계 인증이 켜져 있는지 확인합니다.
 
 ## 4. 마이그레이션 적용 순서

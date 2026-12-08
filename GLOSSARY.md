@@ -51,6 +51,11 @@
 
 - **상담일지** (`CounselingNotes` 행): 읽기·쓰기·목록·삭제와 후속 할 일 연동은 `src/11_Counseling.js`(`createCounseling`)만 합니다. 직접 만든 할 일 수정·삭제는 서비스 할 일 칸에 남습니다.
 
+## 수업 자료
+
+- **수업 자료**: 별도의 비공개 저장소(`exam-materials`)에 있는 학교별 PDF와 문제DB입니다. 앱은 `catalog.json`과 거기 적힌 PDF만 읽습니다(`lib/materials.js`, [ADR-0003](docs/adr/0003-materials-read-from-github.md)).
+- **문서**: 문항 원고 하나에 해당하는 자료 한 건입니다. 파일(문제지·해설지·합본 등)을 가집니다. 교재의 기출과 워크북은 두 문서입니다.
+
 ## 보강
 
 - **보강 일정** (`MakeupSessions` 행): 만들기·수정·취소와 제목 규칙은 `src/12_Makeup.js`(`createMakeup`)만 합니다. 달력 이벤트 조합(정규+보강)은 `src/20_Calendar.js`(`createCalendar`)가 맡습니다.

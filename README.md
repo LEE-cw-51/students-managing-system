@@ -89,6 +89,18 @@ LMS_STORE=file AUTH_SECRET=dev ADMIN_EMAIL=admin@local.test LMS_PASSWORD=dev-adm
 
 상단의 **AI 비서** 버튼(`Ctrl+J`)은 어느 화면에서든 오른쪽 채팅 패널을 엽니다. 아래 [AI 비서](#ai-비서) 절을 보세요.
 
+## 수업 자료 (선택)
+
+비공개 GitHub 저장소의 학교별 자료를 앱에서 엽니다. 설정하지 않으면 화면에 나타나지 않습니다.
+
+1. 자료 저장소에서 `python3 tools/catalog.py`로 `catalog.json`을 만들어 기본 브랜치에 올립니다. 자료를 올릴 때마다 다시 실행해야 목록에 반영됩니다.
+2. GitHub에서 fine-grained 토큰을 만듭니다(그 저장소 하나, Contents 읽기 전용).
+3. 환경 변수 `MATERIALS_GITHUB_TOKEN`, `MATERIALS_REPO`(`소유자/저장소`), `MATERIALS_WORKSPACE_ID`를 넣고 다시 배포합니다.
+
+- **반 → 자료 탭**: 그 반 학교의 문서가 먼저 나오고 `전체 보기`로 다른 학교 자료도 봅니다. PDF는 새 탭에서 열립니다. 목록은 5분 동안 캐시하며 `새로고침`으로 바로 다시 읽습니다.
+
+설계 이유는 [ADR-0003](docs/adr/0003-materials-read-from-github.md)에 있습니다.
+
 ## 데이터베이스
 
 테이블은 `lms.kv` 한 곳에 작업공간별(`workspace_id`, `name`)로 JSON을 저장합니다. 계정은 `lms.users`, `lms.workspaces`, `lms.workspace_members`, `lms.invites`에 있습니다. 학원 규모에서는 이 구조가 단순하고, Apps Script 시트 읽기보다 훨씬 빠릅니다.

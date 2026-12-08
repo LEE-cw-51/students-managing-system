@@ -1403,3 +1403,6 @@ th[aria-sort] .sort-arrow { opacity: 1; color: var(--accent); }
 @media (max-width: 640px) {
   .adm-actions { flex-wrap: wrap; }
 }
+
+/* ---------- Materials ---------- */
+.mat-kind { white-space: nowrap; }

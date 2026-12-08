@@ -10,6 +10,8 @@ import { useToast } from '@/components/ui/Toast';
 import ClassForm from '@/components/domain/class/ClassForm';
 import { OverviewTab, HomeworkTab, TestsTab, StudentsTab, StatsTab } from '@/components/domain/class/ClassTabs';
 import PlansTab from '@/components/domain/class/PlansTab';
+import MaterialsTab from '@/components/domain/materials/MaterialsTab';
+import { useMaterialsEnabled } from '@/lib/materials-client';
 import { api, useApi } from '@/lib/client-api';
 import { useBoot } from '@/components/shell/AppShell';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
@@ -57,11 +59,16 @@ const TABS = [
   { key: 'stats', label: '통계' }
 ];
 
+/** Shown only to the workspace the materials are connected to. */
+const MATERIALS_TAB = { key: 'materials', label: '자료' };
+
 function Workspace() {
   const confirm = useConfirm();
   const { id } = useParams();
   const router = useRouter();
-  const tab = useTab(TABS);
+  const hasMaterials = useMaterialsEnabled();
+  const tabs = hasMaterials ? [...TABS, MATERIALS_TAB] : TABS;
+  const tab = useTab(tabs);
   const boot = useBoot();
   const toast = useToast();
   const [editing, setEditing] = useState('');
@@ -114,7 +121,7 @@ function Workspace() {
                 </>
               )}
             />
-            <Tabs tabs={TABS} current={tab} scrollHint />
+            <Tabs tabs={tabs} current={tab} scrollHint />
             <TabPanel tabKey="overview" current={tab}>
               <Async state={overview}>
                 {(data) => <OverviewTab data={data} />}
@@ -134,6 +141,9 @@ function Workspace() {
             </TabPanel>
             <TabPanel tabKey="stats" current={tab}>
               <StatsTab classId={id} today={boot.today} />
+            </TabPanel>
+            <TabPanel tabKey="materials" current={tab}>
+              <MaterialsTab cls={cls} />
             </TabPanel>
             {editing ? (
               <ClassForm initial={cls} section={editing === 'curriculum' ? 'curriculum' : ''}
