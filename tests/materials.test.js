@@ -96,6 +96,20 @@ describe('material routes', () => {
     assert.equal((await get('file', `?doc=${DOC_ID}&file=paper`)).status, 401);
   });
 
+  it('are off, without calling GitHub, when the token is not set', async () => {
+    signIn(owner);
+    const count = requested.length;
+    const token = process.env.MATERIALS_GITHUB_TOKEN;
+    delete process.env.MATERIALS_GITHUB_TOKEN;
+    try {
+      assert.deepEqual((await (await get('catalog')).json()).data, { enabled: false });
+      assert.equal((await get('file', `?doc=${DOC_ID}&file=paper`)).status, 404);
+    } finally {
+      process.env.MATERIALS_GITHUB_TOKEN = token;
+    }
+    assert.equal(requested.length, count);
+  });
+
   it('show another workspace nothing and never call GitHub for it', async () => {
     signIn(other);
     const count = requested.length;
