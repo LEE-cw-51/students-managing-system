@@ -37,16 +37,16 @@
 
 ## 4. 마이그레이션 적용 순서
 
-운영 DB 마이그레이션 기록이 로컬 파일과 어긋나 있으므로 `supabase db push` 대신 SQL Editor(또는 psql)에서 파일 내용을 실행합니다. 모든 파일은 다시 실행해도 안전합니다. 자세한 계정 단계와 복구는 README "계정 마이그레이션 적용 순서"를 따릅니다.
+운영 DB 마이그레이션 기록이 로컬 파일과 어긋나 있으므로 `supabase db push` 대신 SQL Editor(또는 psql)에서 파일 내용을 실행합니다. 모든 파일은 다시 실행해도 안전합니다. 자세한 계정 단계와 복구는 README "계정 마이그레이션 적용 순서"를 따릅니다. `main`에 병합하면 앱은 바로 배포되지만 SQL은 자동으로 실행되지 않으므로, 새 마이그레이션이 있으면 **병합하기 전에** 실행합니다.
 
 1. [ ] **[사람 확인]** `supabase/migrations/20260914120000_lms_schema.sql` (기본 표, 이미 운영 중이면 생략)
 2. [ ] **[사람 확인]** `supabase/migrations/20261110000000_login_attempts.sql` (없으면 새 코드는 로그인을 받지 않음)
 3. [ ] **[사람 확인]** `supabase/migrations/20261114000000_accounts.sql` (계정 1단계 expand)
-4. [ ] **[사람 확인]** `supabase/migrations/20261128000000_audit_logs.sql` — **새 코드를 배포하기 전에** 실행합니다. 감사 기록은 학생 조회·수정과 같은 트랜잭션에 쓰므로, 표가 없으면 학생 조회·수정 요청이 실패합니다.
-5. [ ] **[사람 확인]** `supabase/migrations/20261128100000_two_factor.sql` — 예전 코드는 새 열을 무시하므로 배포 전에 실행해도 됩니다. `REQUIRE_ADMIN_2FA`를 켜기 전에는 반드시 실행합니다.
+4. [x] **[사람 확인]** `supabase/migrations/20261128000000_audit_logs.sql` — **새 코드를 배포하기 전에** 실행합니다. 감사 기록은 학생 조회·수정과 같은 트랜잭션에 쓰므로, 표가 없으면 학생 조회·수정 요청이 실패합니다. (2026-12-10 적용. 배포보다 늦어 12-07~12-10에 학생 조회·상담·커넥터가 실패했습니다)
+5. [x] **[사람 확인]** `supabase/migrations/20261128100000_two_factor.sql` — 예전 코드는 새 열을 무시하므로 배포 전에 실행해도 됩니다. `REQUIRE_ADMIN_2FA`를 켜기 전에는 반드시 실행합니다. (2026-12-10 적용)
 6. [ ] **[사람 확인]** 새 코드 배포 → 몇 분 뒤 Vercel 로그에서 예전 배포로 가는 요청이 없는지 확인
 7. [ ] **[사람 확인]** `supabase/rollout/20261114_accounts_contract.sql` (계정 2단계 contract, 이후 예전 코드는 저장 불가. 강사 초대는 이 단계 뒤에만 가능)
-8. [ ] **[사람 확인]** 적용 후 SQL Editor에서 `select count(*) from lms.audit_logs;`가 오류 없이 돌고, `\d lms.users`(또는 Table Editor)에 `totp_*` 열이 있는지 확인합니다.
+8. [x] **[사람 확인]** 적용 후 SQL Editor에서 `select count(*) from lms.audit_logs;`가 오류 없이 돌고, `\d lms.users`(또는 Table Editor)에 `totp_*` 열이 있는지 확인합니다. (2026-12-10 확인)
 
 ## 5. 관리자 2단계 인증 (`REQUIRE_ADMIN_2FA`)
 
