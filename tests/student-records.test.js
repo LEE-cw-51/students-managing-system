@@ -50,8 +50,8 @@ describe('textbook history', () => {
     const same = api.updateClass(Object.assign({}, next, { memo: '그대로' }));
     assert.deepEqual(same.textbook_history, next.textbook_history);
     assert.throws(
-      () => api.updateClass(Object.assign({}, next, { textbook: '블랙라벨', textbook_started_on: '2026-07-01' })),
-      /다음 날/
+      () => api.updateClass(Object.assign({}, next, { textbook: '블랙라벨', textbook_started_on: '2026-06-30' })),
+      /이전 교재 시작일\(2026-07-01\)부터/
     );
     assert.throws(() => api.updateClass(Object.assign({}, next, { textbook: '' })), /끝내는 날/);
     assert.throws(
@@ -83,8 +83,8 @@ describe('textbook history', () => {
     assert.throws(() => api.previewAgentAction('update_class', { class_id: c.class_id, textbook: '쎈' }), /시작일을 입력/);
     assert.throws(() => api.previewAgentAction('update_class', { class_id: c.class_id, textbook: '' }), /끝내는 날을 입력/);
     assert.throws(
-      () => api.previewAgentAction('update_class', { class_id: c.class_id, textbook: '쎈', textbook_started_on: '2026-03-01' }),
-      /다음 날/
+      () => api.previewAgentAction('update_class', { class_id: c.class_id, textbook: '쎈', textbook_started_on: '2026-02-28' }),
+      /이전 교재 시작일/
     );
     const preview = api.previewAgentAction('update_class', { class_id: c.class_id, textbook: '', textbook_started_on: '2026-08-31' });
     assert.equal(preview.args.textbook_started_on, '2026-08-31');

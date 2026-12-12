@@ -241,8 +241,8 @@ describe('schema version', () => {
     assert.equal(api.ensureSchema(), true);
     assert.equal(api.ensureSchema(), false);
     const Core = require('../src/00_Core.js');
-    assert.equal(Core.SCHEMA_VERSION, 7);
-    assert.equal(store.readTable('_Meta').find((m) => m.prefix === Core.SCHEMA_META_KEY).next_seq, 7);
+    assert.equal(Core.SCHEMA_VERSION, 9);
+    assert.equal(store.readTable('_Meta').find((m) => m.prefix === Core.SCHEMA_META_KEY).next_seq, Core.SCHEMA_VERSION);
   });
 
   it('still runs the v7 step on v6 data: 완료 and 미완료 checks become A and F', () => {

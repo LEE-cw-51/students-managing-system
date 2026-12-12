@@ -22,6 +22,8 @@ LMS.createViews = function (ctx) {
       schedule: schedule,
       schedule_label: LMS.scheduleLabel(schedule),
       class_type: LMS.toStr(cls.class_type) || '정규',
+      textbooks: LMS.classTextbooks(cls),
+      curriculum: LMS.classCurriculum(cls),
       textbook_timeline: LMS.textbookTimeline(cls.textbook_history)
     });
   }

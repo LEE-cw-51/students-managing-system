@@ -29,6 +29,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
   require('./23_Shell.js');
   require('./24_Lifecycle.js');
   require('./25_PeriodPreview.js');
+  require('./26_Textbooks.js');
   LMS.serviceDomains = require('./service-domains.js');
 }
 
@@ -294,7 +295,8 @@ LMS.createService = function (store) {
 
   var schema = LMS.createSchema({
     table: table,
-    saveTable: saveTable
+    saveTable: saveTable,
+    nextIds: nextIds
   });
 
   var shell = LMS.createShell({

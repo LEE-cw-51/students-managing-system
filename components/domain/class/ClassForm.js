@@ -6,24 +6,28 @@ import { useDirty } from '@/components/ui/useDirty';
 import Field from '@/components/ui/Field';
 import WeekdaySchedule from '@/components/ui/WeekdaySchedule';
 import CurriculumEditor from './CurriculumEditor';
+import TextbookEditor, { bookPayload, bookProblem, bookRows, newBook } from './TextbookEditor';
 import { useToast } from '@/components/ui/Toast';
 import { useBoot } from '@/components/shell/AppShell';
 import { api } from '@/lib/client-api';
 const EMPTY = {
   class_name: '', grade: '', school_year: String(new Date().getFullYear()), semester: '',
-  teacher: '', textbook: '', textbook_started_on: '', memo: '', status: '운영',
+  teacher: '', textbooks: [], memo: '', status: '운영',
   class_type: '정규', start_date: '', end_date: '', schedule: [], curriculum: []
 };
 
-function curriculumSummary(textbook, units) {
+function curriculumSummary(books, units) {
   const named = units.filter((u) => u.title.trim());
-  if (!textbook.trim() && !named.length) return '비어 있음';
+  const inUse = books.filter((b) => !b.ended && b.name.trim()).map((b) => b.name.trim());
+  if (!inUse.length && !named.length) return '비어 있음';
   const total = named.reduce((n, u) => n + (Number(u.sessions) || 0), 0);
+  // "지금" is per book, so one number only says something when all units are of one book.
+  const oneBook = named.every((u) => u.book_id === named[0].book_id);
   const current = named.some((u) => u.completed) ? named.findIndex((u) => !u.completed) : 0;
   return [
-    textbook.trim() || '교재 없음',
+    inUse.join(', ') || '교재 없음',
     named.length ? `${named.length}단원 · ${total}회` : '단원 없음',
-    named.length && current >= 0 ? `지금 ${current + 1}단원` : ''
+    named.length && oneBook && current >= 0 ? `지금 ${current + 1}단원` : ''
   ].filter(Boolean).join(' · ');
 }
 
@@ -54,7 +58,7 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
     ...EMPTY, ...(initial || {}),
     schedule: (initial && initial.schedule) || [],
     curriculum: Array.isArray(initial && initial.curriculum) ? initial.curriculum : [],
-    textbook_started_on: initial && initial.class_id ? '' : boot.today
+    textbooks: initial && initial.class_id ? bookRows(initial.textbooks) : [newBook(boot.today)]
   }));
   const [open, setOpen] = useState({ textbook: false, more: false });
   const [saving, setSaving] = useState(false);
@@ -71,11 +75,6 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
   const needsDates = isSpecial || isExamClass;
   // New classes can pick 정규/특강/시험대비; once 시험대비, do not switch types (same as before).
   const canPickType = !isEdit || !isExamClass;
-  const timeline = (initial && initial.textbook_timeline) || [];
-  const storedTextbook = String((initial && initial.textbook) || '').trim();
-  const textbookChanged = isEdit && form.textbook.trim() !== storedTextbook;
-  const askTextbookStart = (!isEdit && !!form.textbook.trim()) || textbookChanged;
-  const clearingTextbook = textbookChanged && !form.textbook.trim();
   const closing = isEdit && form.status === '종료' && initial.status !== '종료';
 
   const scheduleProblem = form.schedule.find((s) => !s.start || !s.end || s.end <= s.start);
@@ -101,17 +100,11 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
     }
     if (unitProblem !== -1) {
       return {
-        key: 'curriculum', section: 'textbook', message: `${unitProblem + 1}번째 단원의 수업 횟수는 1~20회로 입력해 주세요.`,
-        target: `[aria-label="${unitProblem + 1}번째 단원 수업 횟수"]`
+        key: 'curriculum', section: 'textbook', message: `‘${form.curriculum[unitProblem].title.trim()}’ 단원의 수업 횟수는 1~20회로 입력해 주세요.`,
+        target: `[data-unit-sessions="${unitProblem}"]`
       };
     }
-    if (askTextbookStart && !form.textbook_started_on) {
-      return {
-        key: 'textbook_started_on', section: 'textbook', target: '[name="textbook_started_on"]',
-        message: clearingTextbook ? '이전 교재를 끝내는 날을 입력해 주세요.' : textbookChanged ? '교재를 바꿨습니다. 새 교재 시작일을 입력해 주세요.' : '교재 시작일을 입력해 주세요.'
-      };
-    }
-    return null;
+    return section === 'curriculum' ? null : bookProblem(form.textbooks, form.curriculum);
   };
 
   const submit = async (e) => {
@@ -129,8 +122,8 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
       const payload = {
         class_id: form.class_id, class_name: form.class_name.trim(), grade: form.grade,
         school_year: form.school_year, semester: form.semester, teacher: form.teacher,
-        textbook: form.textbook, memo: form.memo, status: form.status, schedule: form.schedule,
-        ...(askTextbookStart ? { textbook_started_on: form.textbook_started_on } : {}),
+        memo: form.memo, status: form.status, schedule: form.schedule,
+        ...(section === 'curriculum' ? {} : { textbooks: bookPayload(form.textbooks) }),
         curriculum: form.curriculum.filter((u) => u.title.trim()).map((u) => ({ ...u, title: u.title.trim(), sessions: Number(u.sessions) }))
       };
       if (canPickType || isExamClass) {
@@ -139,7 +132,6 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
         payload.end_date = needsDates ? form.end_date : '';
       }
       if (isEdit) {
-        payload.current_progress = form.current_progress || '';
         payload.class_homework = form.class_homework || '';
       }
       const row = await api(isEdit ? 'updateClass' : 'createClass', payload);
@@ -154,11 +146,20 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
     }
   };
 
+  // Units of a book taken off the list stay, without a book.
+  const setTextbooks = (textbooks, removedId) => {
+    setForm((f) => ({
+      ...f, textbooks,
+      curriculum: removedId ? f.curriculum.map((u) => (u.book_id === removedId ? { ...u, book_id: '', textbook: '' } : u)) : f.curriculum
+    }));
+    setError((err) => (err && err.key === 'textbooks' ? null : err));
+  };
+
   const errorFor = (key) => (error && error.key === key ? error.message : '');
   const formError = error && !error.key ? <div className="error-box" role="alert" ref={errorRef}>{error.message}</div> : null;
   const curriculumField = (
     <Field label="단원 목록 (강의 계획용)" wide error={errorFor('curriculum')} hint="단원마다 예상 수업 횟수를 넣으세요. 이름을 바꾸거나 순서를 옮겨도 기존 계획과 연결이 유지됩니다.">
-      {() => <CurriculumEditor value={form.curriculum} onChange={set('curriculum')} textbook={form.textbook} />}
+      {() => <CurriculumEditor value={form.curriculum} onChange={set('curriculum')} books={form.textbooks} />}
     </Field>
   );
   const saveButton = (
@@ -249,31 +250,12 @@ export default function ClassForm({ initial, onClose, onSaved, section, onDelete
           </Field>
         </section>
 
-        <FormSection title="교재 · 단원 목록" note="선택 · 강의 계획 초안에 씀" summary={curriculumSummary(form.textbook, form.curriculum)}
+        <FormSection title="교재 · 단원 목록" note="선택 · 강의 계획 초안에 씀" summary={curriculumSummary(form.textbooks, form.curriculum)}
           open={open.textbook} onToggle={() => toggle('textbook')}>
           <div className="stack">
-            <div className="cf-row">
-              <Field label="교재" className="cf-name" hint={isEdit ? '이름을 바꾸면 이전 교재는 기록으로 남습니다.' : ''}>{(id) => (
-                <input id={id} value={form.textbook} onChange={set('textbook')} />
-              )}</Field>
-              {askTextbookStart ? (
-                <Field label={clearingTextbook ? '교재를 끝내는 날 *' : '이 교재 시작일 *'} error={errorFor('textbook_started_on')}
-                  hint={clearingTextbook ? '이전 교재는 이 날까지 쓴 것으로 남습니다.' : isEdit ? '이전 교재는 그 전날까지로 남습니다.' : ''}>
-                  {(id) => (
-                    <input id={id} name="textbook_started_on" type="date" value={form.textbook_started_on} onChange={set('textbook_started_on')}
-                      aria-invalid={errorFor('textbook_started_on') ? 'true' : undefined} />
-                  )}
-                </Field>
-              ) : null}
-            </div>
-            {isEdit && timeline.length ? (
-              <details className="cf-history">
-                <summary>교재 기록 {timeline.length}개</summary>
-                <ul className="stack-sm">
-                  {timeline.map((h, i) => <li key={i}>{h.label}</li>)}
-                </ul>
-              </details>
-            ) : null}
+            <Field label="교재" wide error={errorFor('textbooks')} hint="이름은 언제든 고칠 수 있습니다. 여러 권을 함께 쓰면 ‘교재 추가’, 다른 책으로 바꾸면 ‘교체’를 누르세요.">
+              {() => <TextbookEditor value={form.textbooks} units={form.curriculum} today={boot.today} onChange={setTextbooks} />}
+            </Field>
             {curriculumField}
           </div>
         </FormSection>
