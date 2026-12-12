@@ -139,13 +139,13 @@ LMS.replaceTextbook = function (books, nextName, date) {
   return next ? rows.concat([{ book_id: '', name: next, from: day, to: '' }]) : rows;
 };
 
-/** The derived one-line fields: names in use, and every period oldest first. */
+/** The derived one-line fields: names in use, and every period in list order (new books go last). */
 LMS.textbookFields = function (books) {
   return {
     textbook: LMS.openTextbooks(books).map(function (b) { return b.name; }).join(', '),
     textbook_history: (books || []).map(function (b) {
       return { textbook: b.name, from: b.from, to: b.to };
-    }).sort(function (a, b) { return a.from.localeCompare(b.from); })
+    })
   };
 };
 

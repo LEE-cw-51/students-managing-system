@@ -158,6 +158,7 @@ LMS.createViews = function (ctx) {
         grade: c.grade,
         teacher: c.teacher,
         textbook: c.textbook,
+        textbooks: LMS.classTextbooks(c),
         current_progress: c.current_progress,
         status: c.status,
         class_type: LMS.toStr(c.class_type) || '정규',

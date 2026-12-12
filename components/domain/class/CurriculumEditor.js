@@ -33,10 +33,10 @@ function UnitGroup({ book, heading, units, books, onUnits, onAdd, onMoveToBook }
     <div className="stack-sm unit-group">
       {heading ? <strong>{heading}{book && book.ended ? <span className="muted"> · 사용 종료</span> : null}</strong> : null}
       {onMoveToBook ? (
-        <label className="cluster hint">이 단원들의 교재
+        <label className="cluster hint">이 단원들을 다른 교재로 옮기기
           <select value="" onChange={(e) => onMoveToBook(e.target.value)}>
             <option value="">선택</option>
-            {books.map((b) => <option key={b.book_id} value={b.book_id}>{b.name.trim()}</option>)}
+            {books.filter((b) => b !== book).map((b) => <option key={b.book_id} value={b.book_id}>{b.name.trim()}</option>)}
           </select>
         </label>
       ) : null}
@@ -114,7 +114,7 @@ export default function CurriculumEditor({ value, onChange, books }) {
         <UnitGroup key={g.key} book={g.book} heading={g.heading} units={g.units} books={named}
           onUnits={(after) => replaceGroup(g.units, after)}
           onAdd={(added) => onChange([...rows.map(clean), ...added])}
-          onMoveToBook={!g.book && g.units.length && named.length
+          onMoveToBook={(!g.book || g.book.ended) && g.units.length && named.some((b) => b !== g.book)
             ? (id) => replaceGroup(g.units, g.units.map((u) => ({ ...u, book_id: id }))) : null} />
       ))}
       <span className="hint">{rows.length

@@ -89,7 +89,7 @@ describe('several textbooks in a class', () => {
   it('proposes a list change with what is renamed, added and removed', () => {
     const { api, cls } = twoBooks();
     const preview = api.previewAgentAction('update_class', { class_id: cls.class_id, textbooks: [{ book_id: 'TXB_000001', name: '개념원리 개정판', from: '2026-09-01' }, { name: 'RPM', from: TODAY }] });
-    assert.match(preview.text, /「개념원리」 → 「개념원리 개정판」.*교재 추가 「RPM」.*교재 「쎈」 목록에서 삭제/);
+    assert.match(preview.text, /「개념원리」 → 「개념원리 개정판」.*교재 추가 「RPM」.*교재 「쎈」 목록에서 삭제.*단원 1개가 교재 미지정/);
     assert.throws(() => api.previewAgentAction('update_class', { class_id: cls.class_id, textbooks: [{ book_id: 'TXB_999999', name: 'x' }] }), /찾을 수 없습니다/);
     assert.throws(() => api.previewAgentAction('update_class', { class_id: cls.class_id, textbooks: cls.textbooks }), /바뀌는 내용이 없습니다/);
   });
@@ -100,6 +100,13 @@ describe('several textbooks in a class', () => {
     const next = api.updateClass(Object.assign({}, cls, { textbook: '라이트쎈', textbook_started_on: TODAY }));
     assert.deepEqual(next.textbooks, [book('TXB_000001', '쎈', TODAY, TODAY), book('TXB_000002', '라이트쎈', TODAY)]);
   });
+});
+
+it('the in-app assistant can read the book ids it must send back', async () => {
+  const { assistantTools } = await import('../lib/agent-tools.js');
+  const { api, cls } = twoBooks();
+  const row = assistantTools().find((t) => t.name === 'list_classes').call(api, {})[0];
+  assert.deepEqual(row.textbooks, cls.textbooks);
 });
 
 describe('v9: textbook history becomes the textbook list', () => {

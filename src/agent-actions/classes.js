@@ -18,7 +18,7 @@ var CLASS_PARAMS = {
   textbook: { type: 'string', description: '교재 이름 (한 권만 쓰는 반)' },
   textbooks: {
     type: 'array',
-    description: '교재 전체 목록 (여러 권을 쓰거나, 이름·기간을 고칠 때. textbook 대신 씀). 목록에 없는 기존 교재는 지워지므로 get_class_overview의 textbooks를 그대로 가져와 바꿀 곳만 고칩니다.',
+    description: '교재 전체 목록 (여러 권을 쓰거나, 이름·기간을 고칠 때. textbook 대신 씀). 목록에 없는 기존 교재는 지워지므로 list_classes의 textbooks를 그대로 가져와 바꿀 곳만 고칩니다.',
     items: {
       type: 'object',
       properties: {
@@ -129,7 +129,7 @@ function clsBooks_(list, stored) {
   LMS.jsonList(list).forEach(function (b) {
     var id = clsStr_(b && b.book_id);
     if (id && !stored.some(function (s) { return s.book_id === id; })) {
-      throw new Error('교재(' + id + ')를 찾을 수 없습니다. get_class_overview로 book_id를 확인하고, 새 교재는 book_id를 비워 주세요.');
+      throw new Error('교재(' + id + ')를 찾을 수 없습니다. list_classes로 book_id를 확인하고, 새 교재는 book_id를 비워 주세요.');
     }
   });
   return LMS.normalizeTextbooks(list, stored).textbooks;
@@ -233,6 +233,10 @@ var actions = {
         if (!LMS.textbooksEqual(books, stored)) {
           out.textbooks = books;
           diff = diff.concat(LMS.textbookChanges(stored, books));
+          var loose = LMS.classCurriculum(cls).filter(function (u) {
+            return u.book_id && !books.some(function (b) { return b.book_id === u.book_id; });
+          }).length;
+          if (loose) diff.push('단원 ' + loose + '개가 교재 미지정이 됨');
         }
       }
       if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
