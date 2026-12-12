@@ -10,6 +10,8 @@ import { useToast } from '@/components/ui/Toast';
 import { SelectAllCheckbox, useSelection } from '@/components/ui/useSelection';
 import { useBoot } from '@/components/shell/AppShell';
 import ClassChangeDialog, { openRegularClasses } from '@/components/domain/student/ClassChangeDialog';
+import ExamNotice from '@/components/domain/exam/ExamNotice';
+import PeriodControls from '@/components/domain/exam/PeriodControls';
 import { api, useApi } from '@/lib/client-api';
 import { addDays, dateRange, formatDate, percent, points as pointsLabel, relativeDay, score, shortDate, timeSpan } from '@/lib/format';
 import { studentEndDate } from '@/lib/exam-planner';
@@ -25,16 +27,6 @@ function textbookLine(cls) {
   );
 }
 
-function ExamNotice({ exam }) {
-  if (!exam || !exam.period) return null;
-  const p = exam.period;
-  const range = `${shortDate(p.start_date)} ~ ${shortDate(p.end_date)}`;
-  if (exam.kind === 'suspended') return <div className="notice-bar">시험대비 반으로 임시 이동 중이라 이 반은 휴강입니다 ({p.title}, {range}). 시험이 끝난 학생부터 돌아옵니다({exam.resume_date ? `첫 복귀 ${shortDate(exam.resume_date)}` : '기간이 끝나면 복귀'}).</div>;
-  if (exam.kind === 'upcoming') return <div className="notice-bar">{p.title} ({range})이 시작되면 시험대비 반으로 임시 이동·휴강하고, 시험이 끝난 학생부터 돌아와 수업합니다{exam.resume_date ? `(첫 복귀 ${shortDate(exam.resume_date)})` : ''}.</div>;
-  if (exam.kind === 'exam_class') return <div className="notice-bar">시험대비 반입니다 ({range}). 끝나면 학생들은 원래 반으로 돌아갑니다.</div>;
-  return null;
-}
-
 function schoolKey(school, grade) {
   const s = String(school || '').replace(/\s+/g, '').replace(/학교$/, '');
   return s ? `${s}|${String(grade || '')}` : '';
@@ -46,7 +38,7 @@ export function OverviewTab({ data }) {
   const { class: cls, month, next, recent, plans, roster, today } = data;
   return (
     <div className="stack">
-      <ExamNotice exam={data.exam} />
+      <ExamNotice exam={data.exam} classId={cls.class_id} className={cls.class_name} />
       <div className="kpis sd-kpis">
         <Kpi label="다음 수업" value={next ? relativeDay(next.date, today) : '-'} note={next ? `${shortDate(next.date)} ${timeSpan(next.time)}` : '예정된 수업 없음'} />
         <Kpi label="학생" value={`${roster.length}명`} />
@@ -741,68 +733,6 @@ function ReturnDateModal({ member, period, classRange, onClose, onDone }) {
   );
 }
 
-function SuspendClassesSection({ members, onChanged }) {
-  const boot = useBoot();
-  const toast = useToast();
-  const periodId = members.exam_period_id || (members.period && members.period.exam_period_id);
-  const regular = (boot.search.classes || []).filter((c) => c.status === '운영' && (c.class_type || '정규') === '정규');
-  const [ids, setIds] = useState(() => new Set((members.suspended || []).map((s) => s.class_id)));
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    setIds(new Set((members.suspended || []).map((s) => s.class_id)));
-  }, [members.suspended]);
-  if (!periodId) return null;
-  const toggle = (id) => setIds((set) => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api('setPeriodSuspendedClasses', periodId, Array.from(ids));
-      toast('쉬는 정규 반을 저장했습니다.');
-      setEditing(false);
-      onChanged();
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-  const selected = regular.filter((c) => ids.has(c.id));
-  return (
-    <section className="card">
-      <div className="card-head">
-        <h3>쉬는 정규 반</h3>
-        {editing ? (
-          <span className="cluster">
-            <button type="button" className="btn secondary sm" onClick={() => { setEditing(false); setIds(new Set((members.suspended || []).map((s) => s.class_id))); }}>취소</button>
-            <button type="button" className="btn sm" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
-          </span>
-        ) : (
-          <button type="button" className="btn secondary sm" onClick={() => setEditing(true)}>설정</button>
-        )}
-      </div>
-      <p className="hint">이 기간 동안 쉬는 정규 반입니다. 학생은 시험대비 반에서 수업하고, 시험이 끝나면 돌아옵니다.</p>
-      {editing ? (
-        <div className="roster-chips">
-          {regular.map((c) => (
-            <button key={c.id} type="button" className={'tag ' + (ids.has(c.id) ? 'amber' : 'muted')} style={{ padding: '6px 10px' }}
-              aria-pressed={ids.has(c.id)} onClick={() => toggle(c.id)}>
-              {ids.has(c.id) ? '✓ ' : ''}{c.name}
-            </button>
-          ))}
-          {!regular.length ? <span className="muted">운영 중인 정규 반이 없습니다.</span> : null}
-        </div>
-      ) : selected.length ? (
-        <div className="roster-chips">
-          {selected.map((c) => <span key={c.id} className="tag amber">{c.name}</span>)}
-        </div>
-      ) : (
-        <span className="muted">아직 고른 휴강 반이 없습니다.</span>
-      )}
-    </section>
-  );
-}
-
 export function StudentsTab({ classId, onChanged }) {
   const toast = useToast();
   const state = useApi(() => api('getClassMembers', classId), [classId]);
@@ -902,7 +832,7 @@ export function StudentsTab({ classId, onChanged }) {
               ) : null}
             </div>
           ) : null}
-          {examMode ? <SuspendClassesSection members={m} onChanged={done} /> : null}
+          {examMode && m.exam_period_id ? <PeriodControls periodId={m.exam_period_id} /> : null}
           {assigning && examMode ? <TempAssignModal classId={classId} members={m} onClose={() => setAssigning(false)} onDone={done} /> : null}
           {assigning && !examMode ? <AssignModal classId={classId} members={m} onClose={() => setAssigning(false)} onDone={done} /> : null}
           {returning ? (

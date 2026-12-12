@@ -173,7 +173,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
     close_exam_period: {
       label: '시험대비 기간 마감',
       progress: '시험대비 기간 마감 준비 중',
-      description: '시험대비 기간을 마감합니다. 그 기간의 시험대비 반도 모두 종료됩니다. 마감 전에 사용자에게 확인합니다.',
+      description: '시험대비 기간을 마감합니다. 그 기간의 시험대비 반도 모두 종료되고, 학생과 휴강 중인 정규 반은 바로 돌아옵니다. 마감 전에 사용자에게 확인합니다.',
       parameters: { type: 'object', properties: { exam_period_id: PERIOD_ID }, required: ['exam_period_id'] },
       preview: function (svc, args) {
         var period = requirePeriod(svc, LMS.toStr(args && args.exam_period_id));

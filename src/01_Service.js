@@ -28,6 +28,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
   require('./22_Schema.js');
   require('./23_Shell.js');
   require('./24_Lifecycle.js');
+  require('./25_PeriodPreview.js');
   LMS.serviceDomains = require('./service-domains.js');
 }
 
@@ -148,6 +149,11 @@ LMS.createService = function (store) {
   });
   placementResume.recompute = function (periodId) { examPeriods.recomputeResume(periodId); };
   examDayPort.last = examPeriods.schoolExamLastDay;
+  var periodPreview = LMS.createPeriodPreview({
+    table: table,
+    today: function () { return store.today(); },
+    now: now
+  });
 
   var settingsMod = LMS.createSettings({
     table: table,
@@ -379,6 +385,7 @@ LMS.createService = function (store) {
   var service = transactional(Object.assign({},
   domains.pickDomain(assignments, domains.ASSIGNMENTS_BAG),
   domains.pickDomain(examPeriods, domains.EXAM_PERIODS_BAG),
+  periodPreview,
   domains.pickDomain(makeup, domains.MAKEUP_BAG),
   domains.pickDomain(homework, domains.HOMEWORK_BAG),
   domains.pickDomain(lessons, domains.LESSONS_BAG),

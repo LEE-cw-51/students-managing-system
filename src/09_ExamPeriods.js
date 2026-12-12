@@ -77,14 +77,25 @@ LMS.createExamPeriods = function (ctx) {
 
   // ----- 휴강 반 and 복귀일 -----
 
-  /** 마지막 휴강일 of a suspended class: the stored day its first moved student is back, else the period end. */
+  /** 마지막 휴강일 of a suspended class in the period ('' when closing lifted the whole suspension). */
   function lastSuspendedDay(period, classId) {
-    return LMS.classResumeDate(period, LMS.toStr(classId)) || LMS.toStr(period.end_date);
+    var last = LMS.classSuspendedRanges(period, classId).pop();
+    if (last) return last.to;
+    return LMS.toStr(period.closed_on) ? '' : LMS.toStr(period.end_date);
+  }
+
+  function dayAfter(date) {
+    return date ? LMS.addDays(date, 1) : '';
   }
 
   /** 복귀일: the first day the suspended class meets again (the day after its last suspended day). */
   function resumeDate(period, classId) {
-    return LMS.addDays(lastSuspendedDay(period, classId), 1);
+    return dayAfter(lastSuspendedDay(period, classId));
+  }
+
+  /** The class's suspended range covering the date, or null. */
+  function rangeOn(period, classId, date) {
+    return LMS.classSuspendedRanges(period, classId).filter(function (w) { return LMS.inRange(date, w.from, w.to); })[0] || null;
   }
 
   /**
@@ -141,8 +152,8 @@ LMS.createExamPeriods = function (ctx) {
 
   /**
    * How a class stands against exam periods on the date: { kind: 'exam_class', period } for an
-   * exam-prep class, { kind: 'suspended', period, resume_date } while suspended, { kind: 'upcoming',
-   * period, resume_date } for the next period that will suspend it, else null.
+   * exam-prep class, { kind: 'suspended', period, from, resume_date } while suspended, { kind: 'upcoming',
+   * period, from, resume_date } for the next range it will be suspended, else null.
    */
   function classContext(cls, date) {
     var periods = table('ExamPeriods');
@@ -153,12 +164,17 @@ LMS.createExamPeriods = function (ctx) {
     if (LMS.toStr(cls.class_type) === '특강') return null;
     var id = LMS.toStr(cls.class_id);
     var active = LMS.classSuspensionOn(cls, date, periods);
-    if (active) return { kind: 'suspended', period: active, resume_date: resumeDate(active, id) };
-    var next = periods.filter(function (p) {
-      return LMS.examPeriodActive(p) && LMS.toStr(p.start_date) > date && LMS.suspendedClassIds(p).indexOf(id) !== -1;
-    }).sort(function (a, b) { return LMS.toStr(a.start_date).localeCompare(LMS.toStr(b.start_date)); })[0];
-    if (!next) return null;
-    return { kind: 'upcoming', period: next, resume_date: resumeDate(next, id) };
+    if (active) {
+      var now = rangeOn(active, id, date);
+      return { kind: 'suspended', period: active, from: now.from, resume_date: dayAfter(now.to) };
+    }
+    var next = null;
+    periods.forEach(function (p) {
+      LMS.classSuspendedRanges(p, id).forEach(function (w) {
+        if (w.from > date && (!next || w.from < next.from)) next = { kind: 'upcoming', period: p, from: w.from, resume_date: dayAfter(w.to) };
+      });
+    });
+    return next;
   }
 
   /** Operating regular classes that would meet on the date but are suspended: [{ class_id, class_name, period_title, resume_date }]. */
@@ -169,7 +185,7 @@ LMS.createExamPeriods = function (ctx) {
       if (LMS.toStr(c.status) !== '운영' || isExamClass(c) || LMS.toStr(c.class_type) === '특강' || !LMS.classTimeOn(c, date)) return;
       var p = LMS.classSuspensionOn(c, date, periods);
       if (!p) return;
-      out.push({ class_id: c.class_id, class_name: c.class_name, period_title: p.title, resume_date: resumeDate(p, c.class_id) });
+      out.push({ class_id: c.class_id, class_name: c.class_name, period_title: p.title, resume_date: dayAfter(rangeOn(p, c.class_id, date).to) });
     });
     return out;
   }
@@ -501,28 +517,131 @@ LMS.createExamPeriods = function (ctx) {
     return { classes: created, period: find(periodId) };
   }
 
-  /** Replace the period's suspended regular classes (an empty list lifts them all). */
+  /** A copy of the ExamPeriods row with the fields changed, saved in its place. */
+  function patch(periodId, fields) {
+    requirePeriod(periodId);
+    saveTable('ExamPeriods', table('ExamPeriods').map(function (p) {
+      return same(p.exam_period_id, periodId) ? Object.assign({}, p, fields, { updated_at: ctx.now() }) : p;
+    }));
+    return find(periodId);
+  }
+
+  /** The map without the keys that are not in ids. */
+  function keepKeys(map, ids) {
+    return Object.keys(map).reduce(function (out, key) {
+      if (ids.indexOf(key) !== -1) out[key] = map[key];
+      return out;
+    }, {});
+  }
+
+  /** Replace the period's suspended regular classes (an empty list lifts them all). Hand-set windows of dropped classes go too. */
   function setSuspended(periodId, classIdList) {
-    var periods = table('ExamPeriods');
-    var row = requirePeriod(periodId);
-    row.suspended_class_ids = LMS.uniqueIds((classIdList || []).map(LMS.toStr));
-    saveTable('ExamPeriods', periods);
+    var ids = LMS.uniqueIds((classIdList || []).map(LMS.toStr));
+    var period = requirePeriod(periodId);
+    patch(periodId, { suspended_class_ids: ids, class_windows: keepKeys(LMS.jsonMap(period.class_windows), ids) });
     recomputeResume(periodId);
     return find(periodId);
   }
 
-  /** Close the period and every exam-prep class of it. */
+  /**
+   * Set the days a regular class is off in the period: [{ from, to }]. null goes back to following
+   * the students' return dates. A class not suspended yet becomes suspended.
+   */
+  function setClassWindows(periodId, classId, windows) {
+    var id = LMS.toStr(classId);
+    var period = requirePeriod(periodId);
+    var cls = LMS.findById(table('Classes'), 'class_id', id);
+    if (!cls) throw new Error('반 정보를 찾을 수 없습니다.');
+    if ((LMS.toStr(cls.class_type) || '정규') !== '정규') throw new Error('정규 반만 휴강 구간을 정할 수 있습니다.');
+    var all = Object.assign({}, LMS.jsonMap(period.class_windows));
+    if (windows === null) delete all[id];
+    else all[id] = LMS.validateSuspensionWindows(period, windows);
+    patch(periodId, {
+      suspended_class_ids: LMS.uniqueIds(LMS.suspendedClassIds(period).concat([id])),
+      class_windows: all
+    });
+    recomputeResume(periodId);
+    return find(periodId);
+  }
+
+  function lessonDates(ids) {
+    return table('Lessons').filter(function (l) { return ids.indexOf(LMS.toStr(l.class_id)) !== -1; })
+      .map(function (l) { return LMS.toStr(l.lesson_date); }).sort();
+  }
+
+  /**
+   * Change the period's name and dates. Exam-prep classes that ran to the old first/last day follow
+   * the new one, the others are cut to fit, and their placements with them. Days already recorded in
+   * an exam-prep class must stay inside.
+   */
+  function updateDates(periodId, data) {
+    data = data || {};
+    var period = requirePeriod(periodId);
+    if (LMS.toStr(period.status) === '종료') throw new Error('마감한 시험대비 기간입니다. 마감을 취소한 뒤 날짜를 바꿔 주세요.');
+    var input = LMS.validateExamPeriodInput(Object.assign({}, period, {
+      title: data.title === undefined ? period.title : data.title, start_date: data.start_date, end_date: data.end_date
+    }));
+    var outside = lessonDates(classIds(periodId)).filter(function (d) { return d < input.start_date || d > input.end_date; })[0];
+    if (outside) throw new Error('시험대비 반 수업 기록이 있는 날(' + outside + ')은 기간에서 뺄 수 없습니다.');
+    var moves = classes(periodId).map(function (c) {
+      var before = { start: LMS.toStr(c.start_date) || period.start_date, end: LMS.toStr(c.end_date) || period.end_date };
+      var after = {
+        start: before.start === period.start_date || before.start < input.start_date ? input.start_date : before.start,
+        end: before.end === period.end_date || before.end > input.end_date ? input.end_date : before.end
+      };
+      if (after.end < after.start) throw new Error(c.class_name + '의 기간(' + before.start + '~' + before.end + ')이 새 시험대비 기간 밖입니다.');
+      return { class_id: LMS.toStr(c.class_id), before: before, after: after };
+    });
+    var ts = ctx.now();
+    saveTable('Classes', table('Classes').map(function (c) {
+      var move = LMS.findById(moves, 'class_id', c.class_id);
+      return move ? Object.assign({}, c, { start_date: move.after.start, end_date: move.after.end, updated_at: ts }) : c;
+    }));
+    moves.forEach(function (m) { assignments.refitTemp(m.class_id, m.before, m.after); });
+    return save(input);
+  }
+
+  /**
+   * 마감: close the period and its exam-prep classes, and send everyone back. Regular classes meet
+   * again from closed_on (today, or the day after the last lesson recorded in an exam-prep class).
+   */
   function close(periodId) {
-    var periods = table('ExamPeriods');
-    var row = requirePeriod(periodId);
-    row.status = '종료';
-    row.updated_at = ctx.now();
-    saveTable('ExamPeriods', periods);
+    var period = requirePeriod(periodId);
+    if (LMS.toStr(period.status) === '종료') return period;
     var ids = classIds(periodId);
-    var rows = table('Classes');
-    rows.forEach(function (c) { if (ids.indexOf(LMS.toStr(c.class_id)) !== -1) c.status = '종료'; });
-    saveTable('Classes', rows);
-    return row;
+    var today = ctx.today();
+    var lastLesson = lessonDates(ids).pop() || '';
+    var closedOn = lastLesson >= today ? LMS.addDays(lastLesson, 1) : today;
+    var open = classes(periodId).filter(function (c) { return LMS.toStr(c.status) === '운영'; })
+      .map(function (c) { return LMS.toStr(c.class_id); });
+    assignments.endTempForClose(ids, LMS.addDays(closedOn, -1));
+    setClassStatus(ids, '종료');
+    patch(periodId, { status: '종료', closed_on: closedOn, closed_class_ids: open });
+    recomputeResume(periodId);
+    return find(periodId);
+  }
+
+  /**
+   * 마감 취소: the classes and placements that close ended run again. A period closed before closed_on
+   * existed reopens all its exam-prep classes. Returns { period, skipped } with the names of students
+   * whose placement could not be put back.
+   */
+  function reopen(periodId) {
+    var period = requirePeriod(periodId);
+    if (LMS.toStr(period.status) !== '종료') throw new Error('마감한 시험대비 기간이 아닙니다.');
+    var ids = classIds(periodId);
+    var closed = LMS.toStr(period.closed_on) ? LMS.jsonList(period.closed_class_ids).map(LMS.toStr) : ids;
+    setClassStatus(closed.filter(function (id) { return ids.indexOf(id) !== -1; }), '운영');
+    var skipped = assignments.restoreTemp(ids);
+    patch(periodId, { status: '진행', closed_on: '', closed_class_ids: [] });
+    recomputeResume(periodId);
+    return { period: find(periodId), skipped: skipped };
+  }
+
+  function setClassStatus(ids, status) {
+    saveTable('Classes', table('Classes').map(function (c) {
+      return ids.indexOf(LMS.toStr(c.class_id)) === -1 ? c : Object.assign({}, c, { status: status });
+    }));
   }
 
   function removeProblem(periodId) {
@@ -566,18 +685,15 @@ LMS.createExamPeriods = function (ctx) {
     var touched = false;
     periods.forEach(function (p) {
       var ids = LMS.suspendedClassIds(p);
-      var resume = p.class_resume_dates;
-      if (typeof resume === 'string') {
-        try { resume = JSON.parse(resume); } catch (e) { resume = null; }
-      }
-      var inResume = !!(resume && Object.prototype.hasOwnProperty.call(resume, cid));
-      if (ids.indexOf(cid) === -1 && !inResume) return;
+      var others = function (map) {
+        return keepKeys(map, Object.keys(map).filter(function (id) { return id !== cid; }));
+      };
+      var resume = LMS.jsonMap(p.class_resume_dates);
+      var windows = LMS.jsonMap(p.class_windows);
+      if (ids.indexOf(cid) === -1 && !(cid in resume) && !(cid in windows)) return;
       p.suspended_class_ids = ids.filter(function (id) { return id !== cid; });
-      if (inResume) {
-        resume = Object.assign({}, resume);
-        delete resume[cid];
-        p.class_resume_dates = resume;
-      }
+      p.class_resume_dates = others(resume);
+      p.class_windows = others(windows);
       p.updated_at = ts;
       touched = true;
     });
@@ -606,7 +722,10 @@ LMS.createExamPeriods = function (ctx) {
     createClasses: createClasses,
     applyGroups: applyGroups,
     setSuspended: setSuspended,
+    setClassWindows: setClassWindows,
+    updateDates: updateDates,
     close: close,
+    reopen: reopen,
     remove: remove,
     recomputeResume: recomputeResume,
     forgetClass: forgetClass
