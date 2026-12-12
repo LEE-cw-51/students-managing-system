@@ -40,7 +40,7 @@ LMS.TABLES = {
   ],
   StudentClasses: [
     'id', 'student_id', 'class_id', 'start_date', 'end_date',
-    'status', 'created_at', 'updated_at', 'assignment_type', 'source_class_id'
+    'status', 'created_at', 'updated_at', 'assignment_type', 'source_class_id', 'reopen_end_date'
   ],
   Lessons: [
     'lesson_id', 'lesson_date', 'student_id', 'class_id', 'attendance',
@@ -60,7 +60,8 @@ LMS.TABLES = {
   ExamPeriods: [
     'exam_period_id', 'title', 'start_date', 'end_date', 'suspended_class_ids',
     'memo', 'status', 'created_at', 'updated_at',
-    'exam_year', 'exam_semester', 'exam_type', 'class_resume_dates'
+    'exam_year', 'exam_semester', 'exam_type', 'class_resume_dates',
+    'class_windows', 'closed_on', 'closed_class_ids'
   ],
   SchoolExams: [
     'school_exam_id', 'school_year', 'semester', 'exam_type', 'title', 'school', 'school_key',
@@ -445,6 +446,9 @@ LMS.classTimeOn = function (cls, isoDate) {
   return null;
 };
 
+/** Most hand-set suspension windows one class can have in a period. */
+LMS.MAX_SUSPENSION_WINDOWS = 10;
+
 LMS.examPeriodActive = function (period) {
   return !!period && LMS.toStr(period.status) !== '취소';
 };
@@ -460,10 +464,9 @@ LMS.suspendedClassIds = function (period) {
   return LMS.toStr(raw).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
 };
 
-/** Exam period that suspends this regular class on the date, if any. */
-/** Last suspended day for a class in a period (the earliest end among its moved students' placements), or '' for the period end. */
-LMS.classResumeDate = function (period, classId) {
-  var map = period ? period.class_resume_dates : null;
+/** A JSON object column that may have been stored as text; {} when missing or unreadable. */
+LMS.jsonMap = function (value) {
+  var map = value;
   if (typeof map === 'string') {
     try {
       map = JSON.parse(map);
@@ -471,20 +474,69 @@ LMS.classResumeDate = function (period, classId) {
       map = null;
     }
   }
-  return map && map[classId] ? LMS.toStr(map[classId]) : '';
+  return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
 };
 
+/** Last suspended day for a class in a period (the earliest end among its moved students' placements), or '' for the period end. */
+LMS.classResumeDate = function (period, classId) {
+  return LMS.toStr(LMS.jsonMap(period && period.class_resume_dates)[LMS.toStr(classId)]);
+};
+
+/** 직접 정한 휴강 구간 of a class: [{ from, to }], or null when the class follows its students' return dates. */
+LMS.classSuspensionWindows = function (period, classId) {
+  var list = LMS.jsonMap(period && period.class_windows)[LMS.toStr(classId)];
+  return Array.isArray(list) ? list : null;
+};
+
+/**
+ * Date ranges [{ from, to }] (inclusive, oldest first) in which the period suspends the class.
+ * Hand-set windows win; otherwise the class is off from the period start to its last suspended day.
+ * Both stay inside the period, and end the day before closed_on once the period is closed.
+ */
+LMS.classSuspendedRanges = function (period, classId) {
+  var id = LMS.toStr(classId);
+  if (!LMS.examPeriodActive(period) || LMS.suspendedClassIds(period).indexOf(id) === -1) return [];
+  var start = LMS.toStr(period.start_date);
+  var end = LMS.toStr(period.end_date);
+  var closedOn = LMS.toStr(period.closed_on);
+  var lastDay = closedOn && closedOn <= end ? LMS.addDays(closedOn, -1) : end;
+  var windows = LMS.classSuspensionWindows(period, id) || [{ from: start, to: LMS.classResumeDate(period, id) || end }];
+  return windows.map(function (w) {
+    var from = LMS.toStr(w.from);
+    var to = LMS.toStr(w.to);
+    return { from: from < start ? start : from, to: to > lastDay ? lastDay : to };
+  }).filter(function (w) { return w.from <= w.to; })
+    .sort(function (a, b) { return a.from.localeCompare(b.from); });
+};
+
+/** Checked hand-set windows, oldest first: real dates inside the period that do not overlap. */
+LMS.validateSuspensionWindows = function (period, windows) {
+  if (!Array.isArray(windows) || !windows.length) throw new Error('휴강 구간을 한 개 이상 입력해 주세요.');
+  if (windows.length > LMS.MAX_SUSPENSION_WINDOWS) {
+    throw new Error('휴강 구간은 ' + LMS.MAX_SUSPENSION_WINDOWS + '개까지 넣을 수 있습니다.');
+  }
+  var list = windows.map(function (w) {
+    var from = LMS.toStr(w && w.from);
+    var to = LMS.toStr(w && w.to);
+    if (!LMS.isIsoDate(from) || !LMS.isIsoDate(to)) throw new Error('휴강 시작일과 마지막 휴강일을 입력해 주세요.');
+    if (to < from) throw new Error('마지막 휴강일이 휴강 시작일보다 빠릅니다.');
+    if (from < LMS.toStr(period.start_date) || to > LMS.toStr(period.end_date)) {
+      throw new Error('휴강 구간은 시험대비 기간(' + period.start_date + '~' + period.end_date + ') 안이어야 합니다.');
+    }
+    return { from: from, to: to };
+  }).sort(function (a, b) { return a.from.localeCompare(b.from); });
+  list.forEach(function (w, i) {
+    if (i && w.from <= list[i - 1].to) throw new Error('휴강 구간이 서로 겹칩니다.');
+  });
+  return list;
+};
+
+/** Exam period that suspends this regular class on the date, if any. */
 LMS.classSuspensionOn = function (cls, isoDate, examPeriods) {
   var id = LMS.toStr(cls && cls.class_id);
-  var list = examPeriods || [];
-  for (var i = 0; i < list.length; i++) {
-    if (!LMS.examPeriodCovers(list[i], isoDate) || LMS.suspendedClassIds(list[i]).indexOf(id) === -1) continue;
-    // The class resumes the day after its first moved student is back.
-    var last = LMS.classResumeDate(list[i], id);
-    if (last && isoDate > last) continue;
-    return list[i];
-  }
-  return null;
+  return (examPeriods || []).filter(function (period) {
+    return LMS.classSuspendedRanges(period, id).some(function (w) { return LMS.inRange(isoDate, w.from, w.to); });
+  })[0] || null;
 };
 
 /** Inclusive date ranges overlap (blank end = open). */

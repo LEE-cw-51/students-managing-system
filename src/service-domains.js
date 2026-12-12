@@ -64,7 +64,10 @@ var EXAM_PERIODS_BAG = {
   createExamClasses: 'createClasses',
   applyExamGroups: 'applyGroups',
   setPeriodSuspendedClasses: 'setSuspended',
+  setClassSuspension: 'setClassWindows',
+  updateExamPeriodDates: 'updateDates',
   closeExamPeriod: 'close',
+  reopenExamPeriod: 'reopen',
   deleteExamPeriod: 'remove'
 };
 
@@ -164,8 +167,18 @@ var ASSIGNMENTS_PUBLIC = Object.keys(ASSIGNMENTS_BAG).filter(function (k) {
   return k !== 'addTempAssignment';
 });
 
-/** Browser allowlist: period writers stay bag-only except suspend (class UI). */
-var EXAM_PERIODS_PUBLIC = ['setPeriodSuspendedClasses'];
+/**
+ * Browser allowlist: suspension, dates, close and reopen (PeriodControls). Creating, deleting and
+ * free-form saves stay bag-only.
+ */
+var EXAM_PERIODS_PUBLIC = [
+  'closeExamPeriod',
+  'previewPeriodChange',
+  'reopenExamPeriod',
+  'setClassSuspension',
+  'setPeriodSuspendedClasses',
+  'updateExamPeriodDates'
+];
 
 var CLASS_DAY_PUBLIC = [
   'getTodayClassSession',
@@ -183,6 +196,8 @@ var VIEWS_PUBLIC = [
   'getClassTrend',
   'getDailyReportBoard',
   'getDailyReportClasses',
+  'getExamPeriodDetail',
+  'getExamPeriods',
   'getMonthlyReportBoard',
   'getSchoolExams',
   'getSchoolOptions',

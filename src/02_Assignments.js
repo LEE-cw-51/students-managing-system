@@ -1008,6 +1008,70 @@ LMS.createAssignments = function (ctx) {
     }
   }
 
+  /**
+   * The period's exam-prep classes closed: students go back after `lastDay`. Placements still running
+   * end there and ones that had not started never happen (종료 without an end date). The planned end
+   * stays on the row so restoreTemp can put it back.
+   */
+  function endTempForClose(classIds, lastDay) {
+    var ids = classIds.map(LMS.toStr);
+    var ts = now();
+    saveTable('StudentClasses', table('StudentClasses').map(function (r) {
+      var end = LMS.toStr(r.end_date);
+      if (LMS.toStr(r.status) !== '임시' || ids.indexOf(LMS.toStr(r.class_id)) === -1 || (end && end <= lastDay)) return r;
+      var started = LMS.toStr(r.start_date) <= lastDay;
+      return Object.assign({}, r, {
+        status: started ? '임시' : '종료', end_date: started ? lastDay : '', reopen_end_date: end, updated_at: ts
+      });
+    }));
+  }
+
+  /**
+   * Undo endTempForClose. A student who is no longer 재원 or is placed elsewhere in those days keeps
+   * the shortened placement and the planned `reopen_end_date` (so a later close→reopen can try again);
+   * returns the names of those students.
+   */
+  function restoreTemp(classIds) {
+    var ids = classIds.map(LMS.toStr);
+    var ts = now();
+    var skipped = [];
+    saveTable('StudentClasses', table('StudentClasses').map(function (r) {
+      if (!LMS.toStr(r.reopen_end_date) || ids.indexOf(LMS.toStr(r.class_id)) === -1) return r;
+      var student = findStudent(r.student_id);
+      var blocked = !student || LMS.toStr(student.status) !== '재원' ||
+        tempOverlapProblem(r.student_id, r.start_date, r.reopen_end_date, r.id);
+      if (blocked) {
+        skipped.push(student ? student.name : LMS.toStr(r.student_id));
+        return r;
+      }
+      return Object.assign({}, r, { status: '임시', end_date: r.reopen_end_date, reopen_end_date: '', updated_at: ts });
+    }));
+    return skipped;
+  }
+
+  /**
+   * An exam-prep class's dates moved from `before` to `after` ({ start, end }): placements on the old
+   * first/last day follow it (unless the student is placed elsewhere then), the rest are cut to fit,
+   * and ones left wholly outside never happen.
+   */
+  function refitTemp(classId, before, after) {
+    var ts = now();
+    saveTable('StudentClasses', table('StudentClasses').map(function (r) {
+      if (LMS.toStr(r.status) !== '임시' || !same(r.class_id, classId)) return r;
+      var oldStart = LMS.toStr(r.start_date) || before.start;
+      var oldEnd = LMS.toStr(r.end_date) || before.end;
+      var start = oldStart === before.start || oldStart < after.start ? after.start : oldStart;
+      var end = oldEnd === before.end || oldEnd > after.end ? after.end : oldEnd;
+      if (tempOverlapProblem(r.student_id, start, end, r.id)) {
+        start = oldStart < after.start ? after.start : oldStart;
+        end = oldEnd > after.end ? after.end : oldEnd;
+      }
+      if (end < start) return Object.assign({}, r, { status: '종료', end_date: '', updated_at: ts });
+      if (start === r.start_date && end === r.end_date) return r;
+      return Object.assign({}, r, { start_date: start, end_date: end, updated_at: ts });
+    }));
+  }
+
   /** Delete every assignment row in the classes (an exam period being deleted). */
   function dropForClasses(classIds) {
     saveTable('StudentClasses', table('StudentClasses').filter(function (r) {
@@ -1071,6 +1135,9 @@ LMS.createAssignments = function (ctx) {
     removeTemp: removeTemp,
     clampTempToPeriod: clampTempToPeriod,
     clampTempToClass: clampTempToClass,
+    endTempForClose: endTempForClose,
+    restoreTemp: restoreTemp,
+    refitTemp: refitTemp,
     dropForClasses: dropForClasses,
     syncExamPrep: syncExamPrep,
     forEachStudent: forEachStudent
