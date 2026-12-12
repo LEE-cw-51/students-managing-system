@@ -534,6 +534,24 @@ LMS.createExamPeriods = function (ctx) {
     }, {});
   }
 
+  /** Hand-set windows clipped to [start, end]; a class with none left drops back to following return dates. */
+  function clampClassWindowsMap(windows, start, end) {
+    var all = LMS.jsonMap(windows);
+    var next = {};
+    Object.keys(all).forEach(function (id) {
+      var list = all[id];
+      if (!Array.isArray(list)) return;
+      var clamped = list.map(function (w) {
+        var from = LMS.toStr(w.from);
+        var to = LMS.toStr(w.to);
+        return { from: from < start ? start : from, to: to > end ? end : to };
+      }).filter(function (w) { return w.from <= w.to; })
+        .sort(function (a, b) { return a.from.localeCompare(b.from); });
+      if (clamped.length) next[id] = clamped;
+    });
+    return next;
+  }
+
   /** Replace the period's suspended regular classes (an empty list lifts them all). Hand-set windows of dropped classes go too. */
   function setSuspended(periodId, classIdList) {
     var ids = LMS.uniqueIds((classIdList || []).map(LMS.toStr));
@@ -598,6 +616,8 @@ LMS.createExamPeriods = function (ctx) {
       return move ? Object.assign({}, c, { start_date: move.after.start, end_date: move.after.end, updated_at: ts }) : c;
     }));
     moves.forEach(function (m) { assignments.refitTemp(m.class_id, m.before, m.after); });
+    // Clamp windows before save so its recomputeResume sees bounds that fit the new dates.
+    patch(periodId, { class_windows: clampClassWindowsMap(period.class_windows, input.start_date, input.end_date) });
     return save(input);
   }
 

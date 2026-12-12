@@ -299,10 +299,17 @@ describe('teacher control over 휴강 and 복귀', () => {
     const { periods, tables } = fixture();
     tables.Classes.push({ class_id: 'X2', class_name: '먼저 끝난 반', class_type: '시험대비', status: '종료', exam_period_id: 'P', schedule: MON });
     periods.close('P');
+    const plannedEnd = rel(tables, 't2').reopen_end_date;
+    assert.equal(plannedEnd, '2026-11-18');
     tables.Students.find((s) => s.student_id === 's2').status = '퇴원';
     assert.deepEqual(periods.reopen('P').skipped, ['나']);
+    assert.equal(rel(tables, 't2').reopen_end_date, plannedEnd, 'keep the plan so a later reopen can restore');
     assert.equal(tables.Classes.find((c) => c.class_id === 'X2').status, '종료');
     assert.throws(() => periods.reopen('P'), /마감한 시험대비 기간이 아닙니다/);
+    tables.Students.find((s) => s.student_id === 's2').status = '재원';
+    periods.close('P');
+    assert.deepEqual(periods.reopen('P').skipped, []);
+    assert.deepEqual([rel(tables, 't2').end_date, rel(tables, 't2').reopen_end_date], [plannedEnd, '']);
   });
 
   it('a period closed before closed_on existed keeps suspending until reopened and closed again', () => {
@@ -329,6 +336,19 @@ describe('teacher control over 휴강 and 복귀', () => {
     assert.throws(() => periods.updateDates('P', { start_date: '2026-11-02', end_date: '2026-11-08' }), /2026-11-09/);
   });
 
+  it('shrinking the dates clamps hand-set windows and drops ones left outside', () => {
+    const { periods, tables } = fixture();
+    periods.setClassWindows('P', 'A', [
+      { from: '2026-11-02', to: '2026-11-09' },
+      { from: '2026-11-23', to: '2026-11-30' }
+    ]);
+    periods.updateDates('P', { start_date: '2026-11-02', end_date: '2026-11-11' });
+    assert.deepEqual(periodRow(tables).class_windows, { A: [{ from: '2026-11-02', to: '2026-11-09' }] });
+    assert.equal(meets(tables, 'A', '2026-11-09'), false);
+    periods.updateDates('P', { start_date: '2026-11-10', end_date: '2026-11-11' });
+    assert.deepEqual(periodRow(tables).class_windows, {}, 'all windows outside → follow return dates again');
+  });
+
   it('previews a change without saving it', () => {
     const { tables } = fixture();
     const preview = LMS.createPeriodPreview({ table: (n) => tables[n] || [], today: () => '2026-11-05', now: () => 'now' });
@@ -340,6 +360,7 @@ describe('teacher control over 휴강 and 복귀', () => {
     assert.deepEqual(closing.students, ['가', '나', '다']);
     const lifted = preview.previewPeriodChange('P', { kind: 'suspended', class_ids: [] });
     assert.deepEqual(lifted.classes[0].added_past, ['2026-11-02']);
+    assert.ok(!lifted.classes[0].added.includes('2026-11-02'), 'past days are only in added_past');
     assert.throws(() => preview.previewPeriodChange('P', { kind: 'nope' }), /확인할 수 없습니다/);
     assert.equal(JSON.stringify(tables), before);
   });

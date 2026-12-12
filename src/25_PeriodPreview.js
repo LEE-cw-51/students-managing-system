@@ -89,15 +89,19 @@ LMS.createPeriodPreview = function (ctx) {
       };
       var added = will.filter(function (d) { return was.indexOf(d) === -1; });
       var removed = was.filter(function (d) { return will.indexOf(d) === -1; });
+      var added_past = examClass ? [] : added.filter(function (d) { return d < today && !recorded(d); });
       return {
         class_id: id,
         class_name: cls.class_name,
-        added: added,
+        // Past unrecorded days belong only in added_past ("기록 없음"), not "생기는 날".
+        added: added.filter(function (d) { return added_past.indexOf(d) === -1; }),
         removed: removed.filter(function (d) { return d >= today && !recorded(d); }),
-        added_past: examClass ? [] : added.filter(function (d) { return d < today && !recorded(d); }),
+        added_past: added_past,
         removed_recorded: examClass ? [] : removed.filter(recorded)
       };
-    }).filter(function (c) { return c.added.length || c.removed.length || c.removed_recorded.length; });
+    }).filter(function (c) {
+      return c.added.length || c.removed.length || c.removed_recorded.length || c.added_past.length;
+    });
     return { classes: classes, students: movedStudents(after) };
   }
 

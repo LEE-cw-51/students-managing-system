@@ -1028,7 +1028,8 @@ LMS.createAssignments = function (ctx) {
 
   /**
    * Undo endTempForClose. A student who is no longer 재원 or is placed elsewhere in those days keeps
-   * the shortened placement; returns the names of those students.
+   * the shortened placement and the planned `reopen_end_date` (so a later close→reopen can try again);
+   * returns the names of those students.
    */
   function restoreTemp(classIds) {
     var ids = classIds.map(LMS.toStr);
@@ -1041,7 +1042,7 @@ LMS.createAssignments = function (ctx) {
         tempOverlapProblem(r.student_id, r.start_date, r.reopen_end_date, r.id);
       if (blocked) {
         skipped.push(student ? student.name : LMS.toStr(r.student_id));
-        return Object.assign({}, r, { reopen_end_date: '' });
+        return r;
       }
       return Object.assign({}, r, { status: '임시', end_date: r.reopen_end_date, reopen_end_date: '', updated_at: ts });
     }));

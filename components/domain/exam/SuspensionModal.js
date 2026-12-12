@@ -14,7 +14,10 @@ import { usePeriodChange } from './usePeriodChange';
  */
 export default function SuspensionModal({ period, classId, className, ranges, manual, onClose }) {
   const [auto, setAuto] = useState(!manual);
-  const [rows, setRows] = useState(() => (ranges.length ? ranges : [{ from: period.start_date, to: period.end_date }]).map((r) => ({ from: r.from, to: r.to })));
+  // Empty ranges + manual means stored windows fell outside the period: do not seed the whole period.
+  const [rows, setRows] = useState(() => (
+    ranges.length ? ranges : (manual ? [{ from: '', to: '' }] : [{ from: period.start_date, to: period.end_date }])
+  ).map((r) => ({ from: r.from, to: r.to })));
   const [error, setError] = useState('');
   const dirty = useDirty({ auto, rows });
   const { busy, submit } = usePeriodChange(period.exam_period_id);
