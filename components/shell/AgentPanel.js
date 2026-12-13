@@ -406,13 +406,13 @@ const STATUS_TONE = { pending: 'amber', applied: 'ok', rejected: 'muted', failed
 /** Fields the teacher can tweak before approve (ids stay locked in the stored args). */
 const EDITABLE_ARG_KEYS = [
   'attendance', 'test_status', 'test_score', 'test_max_score', 'test_difficulty',
-  'assignment_completion', 'concentration', 'special_note', 'student_notice',
+  'assignment_completion', 'special_note', 'student_notice',
   'progress', 'homework', 'content', 'test_title', 'test_scope', 'class_notice', 'memo',
   'status', 'kind', 'title', 'due_date', 'text'
 ];
 const ARG_LABELS = {
   attendance: '출결', test_status: '테스트', test_score: '점수', test_max_score: '만점',
-  test_difficulty: '난이도', assignment_completion: '과제', concentration: '집중도',
+  test_difficulty: '난이도', assignment_completion: '과제',
   special_note: '특이사항', student_notice: '전달사항', progress: '진도', homework: '숙제',
   content: '내용', test_title: '테스트 제목', test_scope: '시험 범위', class_notice: '반 공지',
   memo: '메모', status: '상태', kind: '종류', title: '제목', due_date: '기한', text: '텍스트'

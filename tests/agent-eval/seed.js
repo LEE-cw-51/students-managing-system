@@ -42,7 +42,6 @@ function seedEval() {
     attendance: '출석',
     test_difficulty: '중',
     assignment_completion: 'A',
-    concentration: 'A',
     progress: '이차함수 도입',
     homework: '워크북 12쪽'
   };

@@ -13,7 +13,6 @@ import CancelDayDialog from '@/components/domain/class/CancelDayDialog';
 import { api, useApi } from '@/lib/client-api';
 import { formatDate, relativeDay, shortDate, timeSpan } from '@/lib/format';
 
-const CONC = ['A', 'B', 'C', 'D'];
 const ASSIGN = LMS.ASSIGNMENT;
 
 function GradeSelect({ value, label, onChange }) {
@@ -93,7 +92,6 @@ function initialForm(d) {
       return [s.student_id, {
         attendance: l.attendance || '출석',
         test_score: l.test_status === '실시' && l.test_score !== '' && l.test_score !== null ? String(l.test_score) : '',
-        concentration: l.concentration && l.concentration !== 'ABSENT' ? l.concentration : '',
         // With prior homework the grade follows the checks unless the teacher picks one.
         assignment_manual: priorReady ? '' : (l.assignment_completion || ''),
         special_note: l.special_note || '',
@@ -191,6 +189,9 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   const [commonOpen, setCommonOpen] = useState(() => !data.recorded_count);
   const [priorOpen, setPriorOpen] = useState(true);
   const [homeworkOpen, setHomeworkOpen] = useState(false);
+  // Rarely used: 수업 내용 and 테스트 난이도 stay folded unless opened or already filled.
+  const [contentOpen, setContentOpen] = useState(false);
+  const [difficultyOpen, setDifficultyOpen] = useState(false);
   const dirty = JSON.stringify(form) !== baseline;
   useUnsavedGuard(dirty, confirm);
 
@@ -382,7 +383,6 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
             attendance: v.attendance,
             test_status: tested ? '실시' : '미실시',
             test_score: tested ? v.test_score : '',
-            concentration: v.concentration,
             assignment_completion: v.assignment_manual,
             special_note: v.special_note,
             student_notice: v.student_notice,
@@ -468,17 +468,27 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
               </span>
             ) : null}
           </div>
-          <div className="field span-all">
-            <label htmlFor="rec-content">수업 내용 (선택)</label>
-            <textarea id="rec-content" rows={2} value={form.session.content} onChange={(e) => setSession('content', e.target.value)} />
-          </div>
+          {contentOpen || form.session.content ? (
+            <div className="field span-all">
+              <label htmlFor="rec-content">수업 내용 (선택)</label>
+              <textarea id="rec-content" rows={2} value={form.session.content} onChange={(e) => setSession('content', e.target.value)} />
+            </div>
+          ) : (
+            <div className="field span-all">
+              <span><button type="button" className="link-btn" onClick={() => { setContentOpen(true); setTimeout(() => document.getElementById('rec-content')?.focus(), 0); }}>+ 수업 내용</button></span>
+            </div>
+          )}
           <div className="field span-all">
             <label className="check-label"><input type="checkbox" checked={form.session.test_on} onChange={(e) => setSession('test_on', e.target.checked)} /> 오늘 테스트를 봤어요</label>
             {form.session.test_on ? (
               <div className="form-grid" style={{ marginTop: 8 }}>
                 <div className="field"><label htmlFor="rec-tt">테스트 이름</label><input id="rec-tt" value={form.session.test_title} onChange={(e) => setSession('test_title', e.target.value)} placeholder="예: 단원 확인 테스트" /></div>
                 <div className="field"><label htmlFor="rec-tm">만점</label><input id="rec-tm" inputMode="numeric" value={form.session.test_max_score} aria-invalid={error.startsWith('테스트 만점')} onChange={(e) => { clearClassMaxError(); setSession('test_max_score', e.target.value.replace(/[^\d.]/g, '')); }} /></div>
-                <div className="field"><label>난이도</label><Chips value={form.session.test_difficulty} options={['상', '중', '하']} label="난이도" onChange={(v) => setSession('test_difficulty', v)} /></div>
+                {difficultyOpen || form.session.test_difficulty ? (
+                  <div className="field"><label>난이도</label><Chips value={form.session.test_difficulty} options={['상', '중', '하']} label="난이도" onChange={(v) => setSession('test_difficulty', v)} /></div>
+                ) : (
+                  <div className="field"><span className="sr-label">&nbsp;</span><span><button type="button" className="link-btn" onClick={() => setDifficultyOpen(true)}>+ 난이도</button></span></div>
+                )}
                 <div className="field span-all"><label htmlFor="rec-scope">시험 범위</label><input id="rec-scope" value={form.session.test_scope} onChange={(e) => setSession('test_scope', e.target.value)} placeholder="예: 3단원 함수 ~ 4단원" /></div>
               </div>
             ) : null}
@@ -529,7 +539,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                         {['출석', '결석'].map((a) => <button key={a} type="button" className={'chip' + (a === '결석' ? ' danger' : '')} aria-pressed={v.attendance === a} onClick={() => setStudent(st.student_id, 'attendance', a)}>{a}</button>)}
                       </div>
                     </div>
-                    {absent ? <span className="muted sr-absent">결석 — 점수·집중도 입력 안 함</span> : (
+                    {absent ? <span className="muted sr-absent">결석 — 점수 입력 안 함</span> : (
                       <>
                         {form.session.test_on ? (
                           <div className="sr-field">
@@ -540,10 +550,6 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                             {testMax ? <span className="muted">/ {testMax}</span> : null}
                           </div>
                         ) : null}
-                        <div className="sr-field">
-                          <span className="sr-label">집중도</span>
-                          <Chips value={v.concentration} options={CONC} label={`${st.name} 집중도`} nav="conc" onChange={(x) => setStudent(st.student_id, 'concentration', x)} />
-                        </div>
                       </>
                     )}
                     <div className="sr-field sr-grade">
@@ -569,7 +575,9 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                       <input id={`rec-otm-${st.student_id}`} className="score-input" inputMode="numeric" value={v.own_test_max} aria-label={`${st.name} 시험지 만점`} placeholder="만점"
                         aria-invalid={error === `${st.name} 학생 시험지 만점을 입력해 주세요.` || error === `${st.name} 학생 시험지 만점은 0보다 커야 합니다.`}
                         onChange={(e) => { clearErrorFor(st.name); setStudent(st.student_id, 'own_test_max', e.target.value.replace(/[^\d.]/g, '')); }} />
-                      <Chips value={v.own_test_difficulty} options={['상', '중', '하']} label={`${st.name} 시험지 난이도`} onChange={(x) => setStudent(st.student_id, 'own_test_difficulty', x)} />
+                      {difficultyOpen || v.own_test_difficulty ? (
+                        <Chips value={v.own_test_difficulty} options={['상', '중', '하']} label={`${st.name} 시험지 난이도`} onChange={(x) => setStudent(st.student_id, 'own_test_difficulty', x)} />
+                      ) : <button type="button" className="link-btn" onClick={() => setDifficultyOpen(true)}>+ 난이도</button>}
                       <button type="button" className="link-btn" onClick={() => { clearErrorFor(st.name); setOwnTest(st.student_id, false); }}>반 시험지로</button>
                     </div>
                   ) : null}
@@ -646,7 +654,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         </div>
         {hasPriorHomework ? (priorOpen ? (
           <div id="rec-prior">
-            {!prior.has_checks ? <p className="hint" style={{ marginTop: 0 }}>아직 확인 전이라 모두 A로 채워 두었습니다. 항목마다 A–F를 고르면 평균으로 계산한 과제 등급이 학생별 기록의 과제 칸에 표시됩니다.</p> : null}
+            {!prior.has_checks ? <p className="hint" style={{ marginTop: 0 }}>아직 확인 전이라 모두 A로 채워 두었습니다. 항목마다 A(완료)·B(일부)·C(미흡)를 고르면 평균으로 계산한 과제 등급이 학생별 기록의 과제 칸에 표시됩니다.</p> : null}
             <div className="table-wrap">
               <table className="data-table check-table stack-mobile">
                 <thead>

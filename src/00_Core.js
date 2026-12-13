@@ -127,12 +127,13 @@ LMS.CLASS_TYPES = ['정규', '시험대비', '특강'];
 LMS.ASSIGNMENT_TYPES = ['정규', '임시'];
 LMS.EXAM_STATUS = ['준비', '진행', '종료', '취소'];
 LMS.SCHOOL_EXAM_TYPES = ['중간', '기말', '기타'];
-LMS.SCHEMA_VERSION = 8;
+LMS.SCHEMA_VERSION = 9;
 LMS.SCHEMA_META_KEY = 'SCHEMA';
 LMS.TEST_STATUS = ['미실시', '실시'];
 LMS.DIFFICULTY = ['상', '중', '하'];
-LMS.ASSIGNMENT = ['A', 'B', 'C', 'D', 'E', 'F'];
-LMS.CONCENTRATION = ['A', 'B', 'C', 'D', 'ABSENT'];
+/** 과제 등급 3단계: A 완료 · B 일부 · C 미흡. Older D/E/F records read as C (see assignmentCode). */
+LMS.ASSIGNMENT = ['A', 'B', 'C'];
+LMS.LEGACY_LOW_ASSIGNMENT = ['D', 'E', 'F'];
 LMS.ATTENDANCE = ['출석', '결석'];
 LMS.REPORT_STATUS = ['임시', '확정'];
 LMS.COUNSEL_KIND = ['학생', '학부모'];
@@ -149,7 +150,7 @@ LMS.PLAN_DRAFT_MODE = ['split', 'ai'];
 LMS.CURRICULUM_MAX_SESSIONS = 20;
 LMS.HOMEWORK_CHECK_STATUS = LMS.ASSIGNMENT;
 /** Points a teacher-entered item grade contributes. The average maps back through the bands below. */
-LMS.ASSIGNMENT_POINTS = { A: 100, B: 89, C: 79, D: 69, E: 59, F: 50 };
+LMS.ASSIGNMENT_POINTS = { A: 100, B: 80, C: 60 };
 LMS.WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 
 LMS.DEFAULT_SETTINGS = {
@@ -158,12 +159,9 @@ LMS.DEFAULT_SETTINGS = {
   contact: '010-4552-4496',
   report_greeting: '안녕하세요.',
   report_closing: '궁금하신 점이 있으시면 언제든지 문의해주시길 바랍니다.\n항상 최선을 다해 지도하겠습니다. 감사합니다.',
-  assignment_A: '100~90%',
-  assignment_B: '89~80%',
-  assignment_C: '79~70%',
-  assignment_D: '69~60%',
-  assignment_E: '59~51%',
-  assignment_F: '50% 이하',
+  assignment_A: '완료',
+  assignment_B: '일부',
+  assignment_C: '미흡',
   allowed_emails: '',
   mcp_write_mode: 'read_only',
   // 실명 AI 전송: 'off'(기본)면 외부 AI로 가는 내용에서 학생 이름·학교를 별칭(S1…)으로 바꾼다.
@@ -676,24 +674,21 @@ LMS.normalizeHomeworkReplaceClass = function (value) {
   return LMS.isHomeworkReplaceClass(value) ? 'Y' : '';
 };
 
-/** Letter stored on a homework check. Legacy 완료/미완료 map to A/F. */
+/** Letter stored on a homework check. Legacy 완료/미완료 map to A/C. */
 LMS.homeworkGrade = function (value) {
   var raw = LMS.toStr(value);
   if (raw === '완료') return 'A';
-  if (raw === '미완료') return 'F';
+  if (raw === '미완료') return 'C';
   return LMS.assignmentCode(raw);
 };
 
-/** Average of item points → A 90+, B 80+, C 70+, D 60+, E 51+, otherwise F (50 and below). */
+/** Average of item points (A 100 · B 80 · C 60) → A 90+, B 70+, otherwise C. */
 LMS.assignmentGradeFromScore = function (score) {
   var n = Number(score);
   if (!isFinite(n)) return '';
   if (n >= 90) return 'A';
-  if (n >= 80) return 'B';
-  if (n >= 70) return 'C';
-  if (n >= 60) return 'D';
-  if (n >= 51) return 'E';
-  return 'F';
+  if (n >= 70) return 'B';
+  return 'C';
 };
 
 /**
@@ -714,7 +709,7 @@ LMS.aggregateAssignmentGrades = function (grades) {
   return { grade: LMS.assignmentGradeFromScore(score), score: score, count: points.length };
 };
 
-/** Done items count as A (100) and the rest as F (50), then the same average bands. */
+/** Done items count as A (100) and the rest as C (60), then the same average bands. */
 LMS.assignmentGradeFromChecks = function (doneCount, totalCount) {
   var total = Number(totalCount) || 0;
   if (total <= 0) return '';
@@ -724,24 +719,24 @@ LMS.assignmentGradeFromChecks = function (doneCount, totalCount) {
   var grades = [];
   var i;
   for (i = 0; i < done; i++) grades.push('A');
-  for (i = done; i < total; i++) grades.push('F');
+  for (i = done; i < total; i++) grades.push('C');
   return LMS.aggregateAssignmentGrades(grades).grade;
 };
 
-/** 숙제 완료: only grade A (legacy 완료 included). B–F, ungraded and unknown values are not done. */
+/** 숙제 완료: only grade A (legacy 완료 included). B·C, ungraded and unknown values are not done. */
 LMS.isHomeworkDone = function (grade) {
   return LMS.homeworkGrade(grade) === 'A';
 };
 
 /**
  * Board tone for one homework grade letter (or empty / 미확인).
- * Screens paint this as-is: ok (A), warn (B–D), danger (E·F), muted (미입력).
+ * Screens paint this as-is: ok (A), warn (B), danger (C), muted (미입력).
  */
 LMS.homeworkGradeTone = function (grade) {
   var code = LMS.homeworkGrade(grade);
   if (!code) return 'muted';
   if (LMS.isHomeworkDone(code)) return 'ok';
-  if (code === 'E' || code === 'F') return 'danger';
+  if (code === 'C') return 'danger';
   return 'warn';
 };
 
@@ -765,7 +760,7 @@ LMS.homeworkRate = function (cells) {
 
 /**
  * 숙제 평균 점수 over the same homework check rows as LMS.homeworkRate: the rounded average
- * of item points (LMS.ASSIGNMENT_POINTS, A 100 … F 50). null when nothing was graded.
+ * of item points (LMS.ASSIGNMENT_POINTS, A 100 · B 80 · C 60). null when nothing was graded.
  */
 LMS.homeworkAverage = function (cells) {
   var checked = 0;
@@ -1096,29 +1091,12 @@ LMS.detectLearningSignals = function (lessons) {
   var consecC = 0;
   for (var i = rows.length - 1; i >= 0; i--) {
     var low = LMS.assignmentCode(rows[i].assignment_completion);
-    if (low === 'D' || low === 'E' || low === 'F') {
+    if (low === 'C') {
       consecC += 1;
       if (consecC >= 2) {
         signals.push({
           code: 'assignment_low_streak',
-          label: '과제 이행률 D 이하 2회 연속'
-        });
-        break;
-      }
-    } else {
-      break;
-    }
-  }
-
-  var consecLow = 0;
-  for (var j = rows.length - 1; j >= 0; j--) {
-    var conc = LMS.toStr(rows[j].concentration);
-    if (conc === 'D' || conc === 'ABSENT') {
-      consecLow += 1;
-      if (consecLow >= 2) {
-        signals.push({
-          code: 'concentration_low_streak',
-          label: '집중도 저하 2회 연속'
+          label: '과제 미흡(C) 2회 연속'
         });
         break;
       }
@@ -1170,8 +1148,6 @@ LMS.studentBadges = function (lessons, ctx) {
   if (absentStreak >= 2) badges.push({ code: 'absent_streak', label: '결석 ' + absentStreak + '회 연속', tone: 'danger' });
 
   LMS.detectLearningSignals(rows).forEach(function (sig) {
-    // A low-concentration streak made of absences is already covered above.
-    if (sig.code === 'concentration_low_streak' && absentStreak >= 2) return;
     badges.push({ code: sig.code, label: sig.label, tone: sig.code === 'test_score_drop' ? 'warn' : 'danger' });
   });
 
@@ -1201,9 +1177,10 @@ LMS.assignmentCode = function (v) {
   var s = LMS.toStr(v).toUpperCase();
   if (!s) return '';
   var c = s.charAt(0);
-  if (LMS.ASSIGNMENT.indexOf(c) === -1) return '';
-  if (s.length === 1 || /[^A-Z]/.test(s.charAt(1))) return c;
-  return '';
+  if (!(s.length === 1 || /[^A-Z]/.test(s.charAt(1)))) return '';
+  // Records from the old A–F scale: D/E/F all mean 미흡 now.
+  if (LMS.LEGACY_LOW_ASSIGNMENT.indexOf(c) !== -1) return 'C';
+  return LMS.ASSIGNMENT.indexOf(c) === -1 ? '' : c;
 };
 
 LMS.assignmentLabel = function (code, settings) {
@@ -1212,13 +1189,6 @@ LMS.assignmentLabel = function (code, settings) {
   settings = settings || {};
   var range = settings['assignment_' + c] || LMS.DEFAULT_SETTINGS['assignment_' + c] || '';
   return range ? c + '(' + range + ')' : c;
-};
-
-LMS.concentrationLabel = function (v) {
-  var s = LMS.toStr(v);
-  if (!s) return '-';
-  if (s === 'ABSENT' || s === '결석') return '결석';
-  return s;
 };
 
 LMS.lessonKey = function (date, studentId, classId) {
@@ -1265,8 +1235,7 @@ LMS.summarizeLessonStats = function (lessons) {
 
   var present = 0;
   var absent = 0;
-  var assign = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
-  var conc = { A: 0, B: 0, C: 0, D: 0, ABSENT: 0 };
+  var assign = { A: 0, B: 0, C: 0 };
 
   rows.forEach(function (row) {
     if (LMS.toStr(row.attendance) === '결석') absent += 1;
@@ -1274,10 +1243,6 @@ LMS.summarizeLessonStats = function (lessons) {
 
     var ac = LMS.assignmentCode(row.assignment_completion);
     if (ac) assign[ac] += 1;
-
-    var cv = LMS.toStr(row.concentration);
-    if (cv === '결석') cv = 'ABSENT';
-    if (conc[cv] !== undefined) conc[cv] += 1;
   });
 
   var scoreStats = LMS.computeScoreStats(LMS.collectNormalizedScores(rows));
@@ -1294,14 +1259,6 @@ LMS.summarizeLessonStats = function (lessons) {
     assignment_A: assign.A,
     assignment_B: assign.B,
     assignment_C: assign.C,
-    assignment_D: assign.D,
-    assignment_E: assign.E,
-    assignment_F: assign.F,
-    concentration_A: conc.A,
-    concentration_B: conc.B,
-    concentration_C: conc.C,
-    concentration_D: conc.D,
-    concentration_ABSENT: conc.ABSENT,
     progress_summary: LMS.uniqProgress(rows),
     special_notes: LMS.collectSpecialNotes(rows),
     test_average_display: scoreStats.average_display,
@@ -1322,17 +1279,6 @@ LMS.computeMonthlyStats = function (lessons, studentId, year, month) {
     year: Number(year),
     month: Number(month)
   });
-};
-
-LMS.concentrationSummary = function (stats) {
-  var a = stats.concentration_A || 0;
-  var b = stats.concentration_B || 0;
-  var c = stats.concentration_C || 0;
-  var d = stats.concentration_D || 0;
-  if (a + b + c + d === 0) return '수업 집중도 기록은 충분하지 않습니다.';
-  if (a >= b + c + d) return '수업 집중도는 전반적으로 매우 양호했습니다.';
-  if (a + b >= c + d) return '수업 집중도는 전반적으로 양호했습니다.';
-  return '수업 집중도에 기복이 있었습니다.';
 };
 
 LMS.formatDailyTestLine = function (lesson) {
@@ -1387,7 +1333,7 @@ LMS.buildDailyReport = function (lesson, student, settings, classStats, classNot
     lines.push('   ' + LMS.formatClassTestStatsLine(classStats));
   }
 
-  lines.push('2. 과제 이행률: ' + LMS.assignmentLabel(lesson.assignment_completion, settings));
+  lines.push('2. 과제: ' + LMS.assignmentLabel(lesson.assignment_completion, settings));
   (itemGrades || []).forEach(function (item) {
     var grade = LMS.homeworkGrade(item && item.grade);
     var title = LMS.toStr(item && item.title);
@@ -1452,10 +1398,9 @@ LMS.buildMonthlyReport = function (stats, student, settings) {
     lines.push('이번 달 실시된 테스트는 없습니다.');
   }
 
-  lines.push('과제 이행률은 ' + LMS.ASSIGNMENT.map(function (g) {
-    return g + ' ' + (stats['assignment_' + g] || 0) + '회';
+  lines.push('과제 이행은 ' + LMS.ASSIGNMENT.map(function (g) {
+    return LMS.assignmentLabel(g, settings) + ' ' + (stats['assignment_' + g] || 0) + '회';
   }).join(', ') + '였습니다.');
-  lines.push(LMS.concentrationSummary(stats));
 
   if (stats.progress_summary) {
     lines.push('학습 진도는 ' + stats.progress_summary + '까지 진행했습니다.');
@@ -2009,9 +1954,6 @@ LMS.validateLessonInput = function (data) {
   if (difficulty) LMS.assertEnum(difficulty, LMS.DIFFICULTY, '난이도', true);
 
   var assignment = LMS.assignmentCode(data.assignment_completion);
-  var concentration = LMS.toStr(data.concentration);
-  if (concentration === '결석') concentration = 'ABSENT';
-  if (concentration) LMS.assertEnum(concentration, LMS.CONCENTRATION, '수업 집중도', true);
 
   var progress = LMS.toStr(data.progress);
   // A student's own progress needs text; an empty one follows the class progress again.
@@ -2031,8 +1973,8 @@ LMS.validateLessonInput = function (data) {
     test_difficulty: difficulty,
     test_own: testOwn,
     test_title: testOwn ? LMS.toStr(data.test_title) : '',
+    // 집중도 is no longer recorded; a stored value is kept as is (merge on save never sets it).
     assignment_completion: assignment,
-    concentration: concentration,
     progress: progress,
     progress_own: progressOwn,
     homework: LMS.toStr(data.homework),

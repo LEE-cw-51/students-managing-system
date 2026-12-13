@@ -163,11 +163,12 @@ describe('agent write actions: lessons', () => {
     await act('save_lessons_batch', {
       class_id: A, lesson_date: '2026-09-21',
       items: [
-        { student_id: hong, concentration: '결석', assignment_completion: 'C', special_note: '조퇴' },
+        { student_id: hong, attendance: '결석', assignment_completion: 'C', special_note: '조퇴' },
         { student_id: kim, test_status: '실시', test_score: '17', test_max_score: '20', test_difficulty: '중' }
       ]
     });
-    assert.equal(lessonOn(hong).concentration, 'ABSENT');
+    assert.equal(lessonOn(hong).attendance, '결석');
+    assert.equal(lessonOn(hong).concentration, undefined, '집중도 is no longer recorded');
     // Difficulty is one class value: the most common one wins, so 홍길동's '상' is not stored.
     const mixed = await propose('save_lessons_batch', {
       class_id: A, lesson_date: '2026-09-28',
@@ -185,7 +186,7 @@ describe('agent write actions: lessons', () => {
     });
     assert.equal(lessonOn(hong, '2026-09-21').special_note, '오답 정리 잘함');
     // Untested row: the class record clears max / difficulty, which is not a mismatch.
-    await act('save_lesson', { student_id: kim, class_id: A, lesson_date: '2026-09-21', test_max_score: 20, test_difficulty: '상', concentration: '결석' });
+    await act('save_lesson', { student_id: kim, class_id: A, lesson_date: '2026-09-21', test_max_score: 20, test_difficulty: '상', attendance: '결석' });
     assert.equal(lessonOn(kim, '2026-09-21').test_difficulty, '');
 
     await act('save_class_session', { class_id: A, lesson_date: '2026-09-28', test_max_score: 20, test_difficulty: '중' });

@@ -194,7 +194,7 @@ export default function TodayBoard({ date, state, onOpenClass }) {
 
             <section className="card">
               <div className="card-head"><h2>주의 학생 {b.flagged.length ? `${b.flagged.length}명` : ''}</h2><Link className="link-btn" href="/students?flagged=1">학생 목록</Link></div>
-              <p className="hint" style={{ margin: '0 0 10px' }}>출결·과제·집중도 등에서 주의가 필요한 재원생이 모입니다.</p>
+              <p className="hint" style={{ margin: '0 0 10px' }}>출결·과제·성적 등에서 주의가 필요한 재원생이 모입니다.</p>
               {b.unassigned_count ? (
                 <div className="notice-bar" style={{ marginBottom: 12 }}>
                   <span title="재원생인데 운영 반에 속하지 않음">미배정 재원생 {b.unassigned_count}명</span>

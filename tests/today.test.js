@@ -33,7 +33,6 @@ function payload(s, overrides) {
       attendance: i === 0 ? '결석' : '출석',
       test_status: '실시',
       test_score: 8,
-      concentration: 'A',
       assignment_completion: i === 2 ? 'C' : '',
       special_note: i === 1 ? '질문 많음' : ''
     }))
@@ -41,6 +40,25 @@ function payload(s, overrides) {
 }
 
 describe('saveTodaySession', () => {
+  it('keeps a 집중도 value recorded before the field was removed, and never writes a new one', () => {
+    const s = seeded();
+    s.api.saveTodaySession(payload(s));
+    const lessons = s.store.readTable('Lessons');
+    const target = lessons.find((l) => l.lesson_date === TODAY && l.class_id === s.classId && l.attendance === '출석');
+    target.concentration = 'B';
+    s.store.writeTable('Lessons', lessons);
+    // A fresh service reads the edited store (the first one keeps its tables cached).
+    const api = LMS.createService(s.store);
+
+    api.saveTodaySession(payload({ api, classId: s.classId }));
+    const after = api.getLessons(TODAY, s.classId);
+    assert.equal(after.find((l) => l.lesson_id === target.lesson_id).concentration, 'B');
+    assert.ok(after.filter((l) => l.lesson_id !== target.lesson_id).every((l) => !l.concentration));
+
+    api.updateLesson({ lesson_id: target.lesson_id, special_note: '수정' });
+    assert.equal(api.getLessons(TODAY, s.classId).find((l) => l.lesson_id === target.lesson_id).concentration, 'B');
+  });
+
   it('saves checks, homework, session and students together', () => {
     const s = seeded();
     const p = payload(s);
@@ -52,7 +70,6 @@ describe('saveTodaySession', () => {
 
     assert.equal(absent.attendance, '결석');
     assert.equal(absent.test_status, '미실시', 'absent → no test');
-    assert.equal(absent.concentration, 'ABSENT');
     assert.equal(second.assignment_completion, 'A', 'grade from homework checks (T2)');
     assert.equal(third.assignment_completion, 'C', 'manual grade wins');
     assert.equal(fourth.test_max_score, 10);
@@ -279,7 +296,6 @@ describe('saveTodaySession', () => {
         attendance: i === 0 ? '결석' : '출석',
         test_status: i === 0 ? '미실시' : '실시',
         test_score: i === 0 ? '' : 8,
-        concentration: i === 0 ? '' : 'A',
         homework_replace_class: st.student_id === first ? 'Y' : '',
         personal_homework: st.student_id === first
           ? [{ title: '대체숙제' }]

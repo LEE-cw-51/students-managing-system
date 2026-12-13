@@ -15,10 +15,10 @@ function seeded() {
   return { api, demo };
 }
 
-const lesson = (date, extra) => Object.assign({ lesson_date: date, attendance: '출석', assignment_completion: 'A', concentration: 'A' }, extra);
+const lesson = (date, extra) => Object.assign({ lesson_date: date, attendance: '출석', assignment_completion: 'A' }, extra);
 
 describe('student badges', () => {
-  it('flags absences once instead of also as low concentration', () => {
+  it('flags absences once, and never from old 집중도 values', () => {
     const badges = LMS.studentBadges([
       lesson('2026-10-01'),
       lesson('2026-10-05', { attendance: '결석', concentration: 'ABSENT', assignment_completion: '' }),

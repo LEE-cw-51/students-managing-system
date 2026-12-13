@@ -925,8 +925,7 @@ LMS.createViews = function (ctx) {
           special_note: l.special_note,
           test: LMS.toStr(l.test_status) === '실시' ? LMS.formatScoreDisplay(l.test_status, l.test_score, l.test_max_score) : '',
           test_scope: LMS.toStr(l.test_scope),
-          assignment: LMS.assignmentCode(l.assignment_completion),
-          concentration: l.concentration
+          assignment: LMS.assignmentCode(l.assignment_completion)
         };
       });
       slots.forEach(function (slot) {

@@ -50,14 +50,14 @@ module.exports = [
   // --- A1: update_lesson (기존 기록) ---
   { id: 'a1-update-score-hong', utterance: '길동 오늘 테스트 16점', query: '길동', expect: { resolve: 'unique', student: 'hong', tools: ['update_lesson'], args: { test_status: '실시', test_score: 16 } } },
   { id: 'a1-update-note-kim', utterance: '철수 특이사항 졸음', query: '철수', expect: { resolve: 'unique', student: 'kim', tools: ['update_lesson'], args: { special_note: '졸음' } } },
-  { id: 'a1-update-conc-lee', utterance: '영희 집중도 B로', query: '영희', expect: { resolve: 'unique', student: 'lee', tools: ['update_lesson'], args: { concentration: 'B' } } },
+  { id: 'a1-update-assign-lee', utterance: '영희 과제 B로', query: '영희', expect: { resolve: 'unique', student: 'lee', tools: ['update_lesson'], args: { assignment_completion: 'B' } } },
   { id: 'a1-update-assign', utterance: '김민수 과제 C', query: '김민수', class_name: 'A반', expect: { resolve: 'unique', student: 'minsuA', tools: ['update_lesson'], args: { assignment_completion: 'C' } } },
 
   // --- A1: save_lesson (기록 없음) ---
   { id: 'a1-save-haneul', utterance: '강하늘 오늘 출석, 테스트 미실시', query: '강하늘', expect: { resolve: 'unique', student: 'noLesson', tools: ['save_lesson'], args: { attendance: '출석', test_status: '미실시' } } },
   { id: 'a1-save-haneul-score', utterance: '하늘 오늘 테스트 12점 만점 20', query: '하늘', expect: { resolve: 'unique', student: 'noLesson', tools: ['save_lesson'], args: { test_status: '실시', test_score: 12, test_max_score: 20 } } },
   { id: 'a1-save-absent', utterance: '강하늘 오늘 결석', query: '강하늘', expect: { resolve: 'unique', student: 'noLesson', tools: ['save_lesson'], args: { attendance: '결석' } } },
-  { id: 'a1-save-alias', utterance: '하늘이 오늘 출석 집중 A', query: '하늘이', expect: { resolve: 'unique', student: 'noLesson', tools: ['save_lesson'], args: { attendance: '출석', concentration: 'A' } } },
+  { id: 'a1-save-alias', utterance: '하늘이 오늘 출석 과제 A', query: '하늘이', expect: { resolve: 'unique', student: 'noLesson', tools: ['save_lesson'], args: { attendance: '출석', assignment_completion: 'A' } } },
 
   // --- A1: save_class_session (반 진도) ---
   { id: 'a1-session-a', utterance: 'A반 오늘 진도 이차함수', class_only: true, class_name: 'A반', expect: { resolve: 'none', tools: ['save_class_session'], args: { progress: '이차함수' } } },

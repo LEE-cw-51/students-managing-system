@@ -10,7 +10,7 @@ function svc() {
 }
 
 describe('attendance-only edits', () => {
-  it('changes attendance and leaves the score, note and concentration', () => {
+  it('changes attendance and leaves the score and note', () => {
     const api = svc();
     const c = api.createClass({ class_name: 'A반' });
     const s = api.createStudent({ name: '홍길동', class_id: c.class_id });
@@ -22,14 +22,12 @@ describe('attendance-only edits', () => {
       test_status: '실시',
       test_score: 18,
       test_max_score: 20,
-      concentration: 'A',
       special_note: '계산 실수'
     });
     const updated = api.updateLessonAttendance({ lesson_id: lesson.lesson_id, attendance: '결석' });
     assert.equal(updated.attendance, '결석');
     assert.equal(updated.test_score, 18);
     assert.equal(updated.test_status, '실시');
-    assert.equal(updated.concentration, 'A');
     assert.equal(updated.special_note, '계산 실수');
     assert.equal(api.updateLessonAttendance({ lesson_id: lesson.lesson_id, attendance: '결석' }).test_score, 18);
     assert.throws(() => api.updateLessonAttendance({ lesson_id: lesson.lesson_id, attendance: '지각' }), /출석/);

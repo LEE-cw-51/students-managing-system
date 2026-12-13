@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import LMS from '../../../src/00_Core.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Async, EmptyState, Kpi, TableScroll } from '@/components/ui/Feedback';
 import GradeTrend from '@/components/ui/GradeTrend';
@@ -62,7 +63,6 @@ function useRange(initial, today) {
   return { range, setRange, start: addDays(today, -days), end: today };
 }
 
-const CONC = { A: 'A', B: 'B', C: 'C', D: 'D', ABSENT: '결석' };
 
 /** Flip one lesson between 출석 and 결석. Other fields on that lesson stay put. */
 function AttendanceSwitch({ lessonId, value, onSaved }) {
@@ -450,7 +450,7 @@ export function LessonsTab({ studentId, today }) {
               <TableScroll>
               <div className="table-wrap">
                 <table className="data-table stack-mobile">
-                  <thead><tr><th>날짜</th><th>반</th><th>출결</th><th>테스트 (반 평균)</th><th className="center">과제</th><th className="center">집중도</th><th>진도 · 특이사항</th><th className="right">보고서</th></tr></thead>
+                  <thead><tr><th>날짜</th><th>반</th><th>출결</th><th>테스트 (반 평균)</th><th className="center">과제</th><th>진도 · 특이사항</th><th className="right">보고서</th></tr></thead>
                   <tbody>
                     {rows.map((l) => (
                       <tr key={l.lesson_id} data-date={l.lesson_date} className={picked === l.lesson_date ? 'is-picked' : undefined}>
@@ -458,8 +458,7 @@ export function LessonsTab({ studentId, today }) {
                         <td data-label="반">{classNames[l.class_id] || l.class_id}</td>
                         <td data-label="출결"><AttendanceSwitch lessonId={l.lesson_id} value={l.attendance === '결석' ? '결석' : '출석'} onSaved={reloadAll} /></td>
                         <td data-label="테스트">{l.test_status === '실시' ? <>{score(l.test_score)}/{l.test_max_score} <span className="muted">({l.class_test_average ? l.class_test_average.test_average_display : '-'})</span></> : <span className="muted">-</span>}{l.test_scope ? <div className="muted prewrap">범위: {l.test_scope}</div> : null}</td>
-                        <td data-label="과제" className="center">{l.assignment_completion || '-'}</td>
-                        <td data-label="집중도" className="center">{CONC[l.concentration] || l.concentration || '-'}</td>
+                        <td data-label="과제" className="center">{LMS.assignmentCode(l.assignment_completion) || '-'}</td>
                         <td data-label="진도 · 특이사항">
                           <span className="muted">{l.progress}</span>
                           {l.special_note ? <div className="prewrap"><strong>{l.special_note}</strong></div> : null}
@@ -510,7 +509,7 @@ export function HomeworkTab({ studentId }) {
 
   return (
     <div className="stack">
-      <div className="split"><span className="muted">수업일에 낸 숙제입니다. 항목마다 A–F를 고르면 평균으로 그날의 과제 등급이 계산됩니다. 숙제 완료는 A일 때만입니다.</span><RangePicker value={r.range} onChange={r.setRange} /></div>
+      <div className="split"><span className="muted">수업일에 낸 숙제입니다. 항목마다 A(완료)·B(일부)·C(미흡)를 고르면 평균으로 그날의 과제 등급이 계산됩니다. 숙제 완료는 A일 때만입니다.</span><RangePicker value={r.range} onChange={r.setRange} /></div>
       <Async state={state}>
         {(d) => (
           <>
@@ -551,7 +550,7 @@ export function HomeworkTab({ studentId }) {
                                     onChange={(e) => setStatus(row, it, e.target.value)}
                                   >
                                     <option value="">미입력</option>
-                                    {['A', 'B', 'C', 'D', 'E', 'F'].map((g) => <option key={g} value={g}>{g}</option>)}
+                                    {LMS.ASSIGNMENT.map((g) => <option key={g} value={g}>{g}</option>)}
                                   </select>
                                 </label>
                               );

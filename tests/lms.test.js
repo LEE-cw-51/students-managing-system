@@ -180,7 +180,7 @@ describe('reports and stats', () => {
     assert.doesNotMatch(text, /집중도:/);
     assert.match(text, /1\. 테스트: 미실시/);
     assert.doesNotMatch(text, /반 평균/);
-    assert.match(text, /2\. 과제 이행률: B\(89~80%\)/);
+    assert.match(text, /2\. 과제: B\(일부\)/);
     assert.match(text, /3\. 학습 진도:/);
     assert.match(text, /4\. 과제 안내:/);
     assert.doesNotMatch(text, /과제이행률/);
@@ -231,8 +231,7 @@ describe('reports and stats', () => {
       student_id: s.student_id,
       class_id: c.class_id,
       attendance: '결석',
-      test_status: '미실시',
-      concentration: 'ABSENT'
+      test_status: '미실시'
     });
     const batch = api.generateDailyReports('2026-09-14', c.class_id);
     assert.equal(batch.class_test_average.test_count, 0);
@@ -642,13 +641,16 @@ describe('teacher features', () => {
       { lesson_date: '2026-09-08', test_status: '실시', test_score: 17, test_max_score: 20, assignment_completion: 'A', concentration: 'A' },
       { lesson_date: '2026-09-10', test_status: '실시', test_score: 16, test_max_score: 20, assignment_completion: 'A', concentration: 'A' },
       { lesson_date: '2026-09-11', test_status: '실시', test_score: 15, test_max_score: 20, assignment_completion: 'B', concentration: 'B' },
+      // A legacy D next to a C still makes two 미흡 in a row.
       { lesson_date: '2026-09-12', test_status: '실시', test_score: 10, test_max_score: 20, assignment_completion: 'D', concentration: 'D' },
-      { lesson_date: '2026-09-14', test_status: '실시', test_score: 9, test_max_score: 20, assignment_completion: 'F', concentration: 'D' }
+      { lesson_date: '2026-09-14', test_status: '실시', test_score: 9, test_max_score: 20, assignment_completion: 'C', concentration: 'D' }
     ];
     const signals = LMS.detectLearningSignals(lessons);
     assert.ok(signals.some((s) => s.code === 'assignment_low_streak'));
-    assert.ok(signals.some((s) => s.code === 'concentration_low_streak'));
+    assert.equal(signals.find((s) => s.code === 'assignment_low_streak').label, '과제 미흡(C) 2회 연속');
     assert.ok(signals.some((s) => s.code === 'test_score_drop'));
+    // 집중도 is no longer recorded: old values never raise a warning.
+    assert.ok(!signals.some((s) => /concentration/.test(s.code)));
   });
 
   it('builds teaching tasks and learning alerts', () => {
@@ -897,18 +899,46 @@ describe('homework checklist and weekly dashboard', () => {
     assert.equal(LMS.previousClassMeetingDate('화/목/토', '2026-09-17'), '2026-09-15'); // 목←화
     assert.equal(LMS.previousClassMeetingDate('월/수/금', '2026-09-14'), '2026-09-11'); // 월←금
     assert.equal(LMS.assignmentGradeFromChecks(2, 2), 'A');
-    assert.equal(LMS.assignmentGradeFromChecks(1, 2), 'C');
+    assert.equal(LMS.assignmentGradeFromChecks(1, 2), 'B');
+    assert.equal(LMS.assignmentGradeFromChecks(0, 2), 'C');
     assert.equal(LMS.assignmentGradeFromChecks(7, 10), 'B');
     assert.equal(LMS.assignmentGradeFromChecks(0, 0), '');
-    assert.equal(LMS.aggregateAssignmentGrades(['A', 'F']).grade, 'C');
-    assert.equal(LMS.aggregateAssignmentGrades(['A', 'A', 'F']).grade, 'B');
+    assert.equal(LMS.aggregateAssignmentGrades(['A', 'C']).grade, 'B');
+    assert.equal(LMS.aggregateAssignmentGrades(['B', 'C', 'C']).grade, 'C');
     assert.equal(LMS.aggregateAssignmentGrades(['A', 'B']).grade, 'A');
-    assert.equal(LMS.aggregateAssignmentGrades(['E']).grade, 'E');
-    assert.equal(LMS.aggregateAssignmentGrades(['F']).grade, 'F');
+    assert.equal(LMS.aggregateAssignmentGrades(['C']).grade, 'C');
     assert.equal(LMS.aggregateAssignmentGrades(['A', '']).grade, 'A');
     assert.equal(LMS.aggregateAssignmentGrades([]).grade, '');
-    assert.equal(LMS.assignmentGradeFromScore(50), 'F');
-    assert.equal(LMS.assignmentGradeFromScore(51), 'E');
+    assert.equal(LMS.assignmentGradeFromScore(90), 'A');
+    assert.equal(LMS.assignmentGradeFromScore(89), 'B');
+    assert.equal(LMS.assignmentGradeFromScore(70), 'B');
+    assert.equal(LMS.assignmentGradeFromScore(69), 'C');
+  });
+
+  it('reads grades from the old A–F scale as A/B/C', () => {
+    assert.deepEqual(LMS.ASSIGNMENT, ['A', 'B', 'C']);
+    assert.deepEqual(['A', 'B', 'C', 'D', 'E', 'F', 'd', 'X', ''].map(LMS.assignmentCode), ['A', 'B', 'C', 'C', 'C', 'C', 'C', '', '']);
+    assert.equal(LMS.aggregateAssignmentGrades(['E']).grade, 'C');
+    assert.equal(LMS.homeworkGrade('미완료'), 'C');
+    const stats = LMS.summarizeLessonStats([
+      { lesson_date: '2026-09-01', assignment_completion: 'A' },
+      { lesson_date: '2026-09-02', assignment_completion: 'D' },
+      { lesson_date: '2026-09-03', assignment_completion: 'F' },
+      { lesson_date: '2026-09-04', assignment_completion: 'B' }
+    ]);
+    assert.deepEqual([stats.assignment_A, stats.assignment_B, stats.assignment_C], [1, 1, 2]);
+    assert.equal(stats.assignment_D, undefined);
+    assert.equal(LMS.assignmentLabel('E', {}), 'C(미흡)');
+  });
+
+  it('writes monthly reports without a 집중도 sentence and with A/B/C homework counts', () => {
+    const stats = Object.assign(LMS.summarizeLessonStats([
+      { lesson_date: '2026-09-01', attendance: '출석', assignment_completion: 'A', concentration: 'A' },
+      { lesson_date: '2026-09-02', attendance: '출석', assignment_completion: 'F' }
+    ]), { month: 9 });
+    const text = LMS.buildMonthlyReport(stats, { name: '홍길동' }, {});
+    assert.doesNotMatch(text, /집중도/);
+    assert.match(text, /과제 이행은 A\(완료\) 1회, B\(일부\) 0회, C\(미흡\) 1회였습니다\./);
   });
 
   it('saves homework slots and checks them next class with A/B/C', () => {
@@ -934,12 +964,12 @@ describe('homework checklist and weekly dashboard', () => {
         { student_id: a.student_id, item_id: saved.items[0].item_id, status: 'A' },
         { student_id: a.student_id, item_id: saved.items[1].item_id, status: 'A' },
         { student_id: b.student_id, item_id: saved.items[0].item_id, status: 'A' },
-        { student_id: b.student_id, item_id: saved.items[1].item_id, status: 'F' }
+        { student_id: b.student_id, item_id: saved.items[1].item_id, status: 'C' }
       ]
     });
     const byStudent = Object.fromEntries(result.grades.map((g) => [g.student_id, g]));
     assert.equal(byStudent[a.student_id].assignment_completion, 'A');
-    assert.equal(byStudent[b.student_id].assignment_completion, 'C');
+    assert.equal(byStudent[b.student_id].assignment_completion, 'B', 'one of two done is 일부');
 
     const session = api.getTodayClassSession(checkDate, c.class_id);
     assert.equal(session.prior_homework.assigned_date, assigned);
@@ -969,13 +999,13 @@ describe('homework checklist and weekly dashboard', () => {
       });
       return api.getLessons(checkDate, c.class_id)[0].assignment_completion;
     };
-    assert.equal(gradeOf(['F', '', '']), 'F', 'an ungraded sibling is left out of the average');
-    assert.equal(gradeOf(['A', 'A', 'F']), 'B');
+    assert.equal(gradeOf(['C', '', '']), 'C', 'an ungraded sibling is left out of the average');
+    assert.equal(gradeOf(['A', 'A', 'C']), 'B');
     const text = api.generateDailyReport(api.getLessons(checkDate, c.class_id)[0].lesson_id).text;
-    assert.match(text, /2\. 과제 이행률: B\(89~80%\)/);
+    assert.match(text, /2\. 과제: B\(일부\)/);
     assert.match(text, /워크북 10쪽: A/);
     assert.match(text, /오답노트: A/);
-    assert.match(text, /프린트: F/);
+    assert.match(text, /프린트: C/);
   });
 
   it('builds weekly must-complete slots for 화목토 and 월수금', () => {
@@ -1070,7 +1100,7 @@ describe('homework checklist and weekly dashboard', () => {
       check_date: '2026-09-15',
       checks: [
         { student_id: s.student_id, item_id: id0, status: 'A' },
-        { student_id: s.student_id, item_id: id1, status: 'F' }
+        { student_id: s.student_id, item_id: id1, status: 'C' }
       ]
     });
 

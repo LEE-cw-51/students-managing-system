@@ -22,7 +22,7 @@ LMS.createSchema = function (ctx) {
     return isFinite(v) ? v : 1;
   }
 
-  /** v7: homework checks store A–F. 완료 → A, 미완료 → F. Safe to re-run. */
+  /** v7: homework checks store letters. 완료 → A, 미완료 → F (read as C since v9). Safe to re-run. */
   function migrateToV7_() {
     var checks = table('HomeworkChecks');
     var checksChanged = false;
@@ -33,28 +33,7 @@ LMS.createSchema = function (ctx) {
     });
     if (checksChanged) saveTable('HomeworkChecks', checks);
 
-    var rows = table('Settings');
-    var settingsChanged = false;
-    function put(key, value) {
-      var row = LMS.findById(rows, 'key', key);
-      if (!row) {
-        rows.push({ key: key, value: value });
-        settingsChanged = true;
-        return;
-      }
-      if (LMS.toStr(row.value) === '') {
-        row.value = value;
-        settingsChanged = true;
-      }
-    }
-    rows.forEach(function (row) {
-      if (row.key === 'assignment_B' && row.value === '89~70%') { row.value = '89~80%'; settingsChanged = true; }
-      if (row.key === 'assignment_C' && row.value === '70% 미만') { row.value = '79~70%'; settingsChanged = true; }
-    });
-    put('assignment_D', LMS.DEFAULT_SETTINGS.assignment_D);
-    put('assignment_E', LMS.DEFAULT_SETTINGS.assignment_E);
-    put('assignment_F', LMS.DEFAULT_SETTINGS.assignment_F);
-    if (settingsChanged) saveTable('Settings', rows);
+    // v7 also widened the grade labels to A–F; v9 replaces them, so that step is gone.
   }
 
   /** v8: Classes may carry a special-course window (start_date/end_date). Safe to re-run. */
@@ -74,6 +53,34 @@ LMS.createSchema = function (ctx) {
     if (changed) saveTable('Classes', classes);
   }
 
+  /**
+   * v9: 과제 등급 A–F → A·B·C (완료·일부·미흡). Labels still on an old default become the new
+   * ones; labels the teacher wrote stay. D–F labels are dropped. Stored D–F grades are not
+   * rewritten: LMS.assignmentCode reads them as C. Safe to re-run.
+   */
+  var LEGACY_ASSIGNMENT_LABELS = {
+    assignment_A: ['100~90%'],
+    assignment_B: ['89~80%', '89~70%'],
+    assignment_C: ['79~70%', '70% 미만']
+  };
+  function migrateToV9_() {
+    var rows = table('Settings');
+    var changed = false;
+    var kept = rows.filter(function (row) {
+      if (/^assignment_[DEF]$/.test(LMS.toStr(row.key))) {
+        changed = true;
+        return false;
+      }
+      var old = LEGACY_ASSIGNMENT_LABELS[row.key];
+      if (old && old.indexOf(LMS.toStr(row.value)) !== -1) {
+        row.value = LMS.DEFAULT_SETTINGS[row.key];
+        changed = true;
+      }
+      return true;
+    });
+    if (changed) saveTable('Settings', kept);
+  }
+
   /** Bring stored tables up to LMS.SCHEMA_VERSION. Returns true when anything ran. */
   function ensureSchema() {
     var version = schemaVersion_();
@@ -85,6 +92,7 @@ LMS.createSchema = function (ctx) {
     }
     if (version < 7) migrateToV7_();
     if (version < 8) migrateToV8_();
+    if (version < 9) migrateToV9_();
     var meta = table('_Meta');
     var row = LMS.findById(meta, 'prefix', LMS.SCHEMA_META_KEY);
     if (!row) {

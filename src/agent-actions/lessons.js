@@ -17,8 +17,7 @@ var LESSON_PARAMS = {
   test_score: { type: 'number', description: '테스트 점수 (실시일 때)' },
   test_max_score: { type: 'number', description: '테스트 만점 (비우면 그날 반 기록의 만점)' },
   test_difficulty: { type: 'string', enum: LMS.DIFFICULTY, description: '테스트 난이도' },
-  assignment_completion: { type: 'string', enum: LMS.ASSIGNMENT, description: '과제 이행 등급 A–F' },
-  concentration: { type: 'string', enum: LMS.CONCENTRATION, description: '수업 집중도 A–D, 결석이면 ABSENT' },
+  assignment_completion: { type: 'string', enum: LMS.ASSIGNMENT, description: '과제 이행 등급: A 완료, B 일부, C 미흡' },
   special_note: { type: 'string', description: '특이사항' },
   student_notice: { type: 'string', description: '학생·학부모 전달사항' }
 };
@@ -39,7 +38,7 @@ var LES_STUDENT_FIELDS_ = Object.keys(LESSON_PARAMS);
 var LES_CLASS_FIELDS_ = ['progress', 'homework'];
 var LES_LABELS_ = {
   attendance: '출결', test_status: '테스트', test_score: '점수', test_max_score: '만점', test_difficulty: '난이도',
-  assignment_completion: '과제', concentration: '집중도', special_note: '특이사항', student_notice: '학생 전달사항',
+  assignment_completion: '과제', special_note: '특이사항', student_notice: '학생 전달사항',
   progress: '진도', homework: '숙제', content: '수업 내용', test_title: '테스트 제목', test_scope: '시험 범위',
   class_notice: '반 공지', memo: '메모'
 };
@@ -101,7 +100,6 @@ function lesSummary_(v) {
   var parts = [v.attendance];
   if (v.test_status === '실시') parts.push('테스트 ' + v.test_score + '/' + v.test_max_score);
   if (v.assignment_completion) parts.push('과제 ' + v.assignment_completion);
-  if (v.concentration) parts.push('집중도 ' + v.concentration);
   if (v.special_note) parts.push('특이사항 「' + lesShort_(v.special_note) + '」');
   return parts.join(', ');
 }

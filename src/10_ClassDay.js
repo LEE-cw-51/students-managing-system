@@ -210,7 +210,6 @@ LMS.createClassDayRecording = function (ctx) {
         test_own: ownPaper ? 'Y' : '',
         test_title: ownPaper ? LMS.toStr(s.test_title) : '',
         assignment_completion: LMS.toStr(s.assignment_completion) || grade || '',
-        concentration: absent ? 'ABSENT' : LMS.toStr(s.concentration),
         homework: hwTitles.join('\n'),
         special_note: LMS.toStr(s.special_note),
         student_notice: LMS.toStr(s.student_notice),

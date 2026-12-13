@@ -133,7 +133,7 @@ var actions = {
   save_homework_checks: {
     label: '숙제 체크',
     progress: '숙제 체크 준비 중',
-    description: '학생별 숙제 이행 등급(A–F)을 기록합니다. lesson_date는 숙제를 낸 날이고, 항목은 그날 숙제 제목(title)으로 고릅니다(get_homework_status로 확인). status를 비우면 체크를 지웁니다. 확인한 수업일 학생 기록의 과제 등급도 다시 계산됩니다.',
+    description: '학생별 숙제 이행 등급(A 완료·B 일부·C 미흡)을 기록합니다. lesson_date는 숙제를 낸 날이고, 항목은 그날 숙제 제목(title)으로 고릅니다(get_homework_status로 확인). status를 비우면 체크를 지웁니다. 확인한 수업일 학생 기록의 과제 등급도 다시 계산됩니다.',
     parameters: {
       type: 'object',
       properties: {
@@ -149,7 +149,7 @@ var actions = {
             properties: {
               student_id: STUDENT_ID,
               title: { type: 'string', description: '숙제 항목 제목' },
-              status: { type: 'string', enum: ['A', 'B', 'C', 'D', 'E', 'F', ''], description: '이행 등급 (빈 값이면 체크 삭제)' }
+              status: { type: 'string', enum: LMS.ASSIGNMENT.concat(['']), description: '이행 등급: A 완료, B 일부, C 미흡 (빈 값이면 체크 삭제)' }
             },
             required: ['student_id', 'title', 'status']
           }

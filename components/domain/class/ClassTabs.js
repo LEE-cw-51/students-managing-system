@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import LMS from '../../../src/00_Core.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Async, EmptyState, Kpi, TableScroll } from '@/components/ui/Feedback';
 import Modal from '@/components/ui/Modal';
@@ -242,7 +243,7 @@ export function HomeworkTab({ classId }) {
     <div className="stack">
       <div className="split">
         <RangePicker value={range} onChange={(v) => { setOpen(null); setRange(v); }} />
-        <span className="muted hw-legend desktop-only">A만 완료 · B–D 미완료(일부) · E·F 미완료(안 함) · 미입력 = 아직 확인 안 함</span>
+        <span className="muted hw-legend desktop-only">A 완료 · B 일부 · C 미흡 · 미입력 = 아직 확인 안 함</span>
       </div>
       <Async state={state}>
         {(data) => data.rows.length ? (
@@ -987,7 +988,7 @@ export function StatsTab({ classId, today }) {
           {(s) => s.students.length ? (
             <div className="table-wrap">
               <table className="data-table stack-mobile">
-                <thead><tr><th>학생</th><th className="num">출석</th><th className="num">결석</th><th className="num">테스트 평균 (100점)</th><th className="num">과제 A/B/C/D/E/F</th><th className="num">집중도 A/B/C/D</th></tr></thead>
+                <thead><tr><th>학생</th><th className="num">출석</th><th className="num">결석</th><th className="num">테스트 평균 (100점)</th><th className="num">과제 A/B/C</th></tr></thead>
                 <tbody>
                   {s.students.map((r) => (
                     <tr key={r.student_id}>
@@ -995,8 +996,7 @@ export function StatsTab({ classId, today }) {
                       <td data-label="출석" className="num">{r.stats.present_count}</td>
                       <td data-label="결석" className="num">{r.stats.absent_count ? <span className="tag danger">{r.stats.absent_count}</span> : 0}</td>
                       <td data-label="테스트 평균" className="num">{r.stats.test_average_display}</td>
-                      <td data-label="과제" className="num">{[r.stats.assignment_A, r.stats.assignment_B, r.stats.assignment_C, r.stats.assignment_D, r.stats.assignment_E, r.stats.assignment_F].join('/')}</td>
-                      <td data-label="집중도" className="num">{r.stats.concentration_A}/{r.stats.concentration_B}/{r.stats.concentration_C}/{r.stats.concentration_D}</td>
+                      <td data-label="과제" className="num">{LMS.ASSIGNMENT.map((g) => r.stats['assignment_' + g]).join('/')}</td>
                     </tr>
                   ))}
                 </tbody>

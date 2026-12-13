@@ -14,7 +14,7 @@ import TwoFactorCard from '@/components/domain/account/TwoFactorCard';
 import { api, useApi } from '@/lib/client-api';
 import DataManagement from '@/components/domain/settings/DataManagement';
 
-const GRADE_KEYS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const GRADE_KEYS = LMS.ASSIGNMENT;
 const SECTIONS = [
   { id: 'academy', title: '학원 정보', keys: ['academy_name', 'teacher_name', 'contact'] },
   { id: 'report', title: '보고서 문구', keys: ['report_greeting', 'report_closing'] },
@@ -393,12 +393,12 @@ export default function SettingsPage() {
 
           <section className="card">
             <SectionHead title="과제 이행 등급 기준" changed={isChanged('assignment')} />
-            <HelpRow text="보고서에 등급과 함께 표시되는 설명입니다." label="등급 계산 방법">
+            <HelpRow text="보고서에 등급과 함께 표시되는 말입니다. 예: 과제: A(완료)" label="등급 계산 방법">
               <p>항목 등급을 점수로 바꿔 평균을 냅니다: {GRADE_KEYS.map((g) => `${g} ${LMS.ASSIGNMENT_POINTS[g]}`).join(' · ')}</p>
-              <p>평균이 A 90점 이상, B 80점 이상, C 70점 이상, D 60점 이상, E 51점 이상, 그 아래는 F입니다.</p>
+              <p>평균이 90점 이상이면 A, 70점 이상이면 B, 그 아래는 C입니다.</p>
             </HelpRow>
             <div className="st-grades">
-              {GRADE_KEYS.map((g) => input(`assignment_${g}`, `${g} 기준`))}
+              {GRADE_KEYS.map((g) => input(`assignment_${g}`, `${g} 표시`))}
             </div>
           </section>
 

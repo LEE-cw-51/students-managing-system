@@ -84,7 +84,6 @@ LMS.createReports = function (ctx) {
       test_max_score: row.test_max_score,
       test_difficulty: row.test_difficulty,
       assignment_completion: row.assignment_completion,
-      concentration: row.concentration,
       progress: row.progress,
       homework: row.homework,
       special_note: row.special_note,
