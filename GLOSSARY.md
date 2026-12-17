@@ -111,12 +111,14 @@
 
 시험대비 기간(`ExamPeriods` 행)의 시험대비 반, 휴강 반, 복귀일은 `src/09_ExamPeriods.js`(`createExamPeriods`)만 답하고, `ExamPeriods` 행도 이 module만 고칩니다. 임시 배정(`StudentClasses` 행)은 반 배정 module(`src/02_Assignments.js`)만 씁니다. 임시 배정이나 그 기간의 정규 배정이 바뀌면 반 배정이 `onPlacementChanged`(복귀일 재계산 알림 port)로 알리고, createService가 두 module을 만든 뒤 그 알림을 `recomputeResume`에 연결합니다. 다니는 반/열린 정규 배정·반 구성원/수업 기록 대상은 합치지 않습니다([ADR-0001](docs/adr/0001-class-membership-two-concepts-two-rosters.md)).
 
-- **편성(1차 경로)**: 반 탭에서 시험대비 반을 만들고, 반 상세에서 임시 편성(`addTempAssignments`)과 쉬는 정규 반(`setPeriodSuspendedClasses`)을 설정합니다. 기간 행은 반 생성 시 자동 연결됩니다. `createExamClasses` / `applyExamGroups`와 기간 상세 Planner 체크리스트는 호환·에이전트용으로 남고 화면 1차 경로가 아닙니다.
+- **편성(1차 경로)**: 반 탭에서 시험대비 반을 만들고, 반 상세에서 임시 편성(`addTempAssignments`)과 쉬는 정규 반(`setPeriodSuspendedClasses`)을 설정합니다. 기간 날짜·마감·반별 휴강 구간은 반 상세 학생 탭과 시험 화면의 기간 카드(`PeriodControls`)에서 바꾸고, 저장 전 영향은 `src/25_PeriodPreview.js`가 같은 명령을 복사본에 실행해 보여 줍니다. 기간 행은 반 생성 시 자동 연결됩니다. `createExamClasses` / `applyExamGroups`와 기간 상세 Planner 체크리스트는 호환·에이전트용으로 남고 화면 1차 경로가 아닙니다.
 - **시험대비 반**: 반 종류가 `시험대비`이고 `exam_period_id`가 그 기간인 반입니다. 종료된 반도 포함합니다. (`classes`)
 - **기간 자동 연결**: 같은 작업공간에서 날짜가 겹치고 마감·취소가 아닌 기간이 있으면 재사용하고, 없으면 `N월 시험대비` 제목으로 새로 만듭니다. (`findOrCreateForDates`)
 - **기간 상태**: `예정`(시작 전), `진행 중`, `끝남`(날짜가 지났지만 마감 안 함), `마감`, `취소`입니다. (`state`)
 - **휴강 반**: 기간 동안 쉬는 **정규** 반(`suspended_class_ids`)입니다. 한꺼번에 쉬고, 학생은 각자 돌아옵니다. 특강은 휴강·복귀 대상이 아니며, 기간 중에도 자기 날짜 구간에서 수업합니다.
 - **마지막 휴강일**: 휴강 반에서 빠진 학생 중 가장 먼저 끝나는 임시 배정의 마지막 날입니다. 빠진 학생이 없거나 그날이 기간 끝 이후면 기간 마지막 날입니다. 저장값은 `class_resume_dates`입니다. (`lastSuspendedDay`)
+- **직접 정한 휴강 구간**: 강사가 반별로 정한 휴강 날짜(`class_windows`, 여러 구간 가능)입니다. 있으면 학생 복귀일 계산보다 우선하고, 지우면 다시 학생 복귀에 맞춥니다. 실제로 쉬는 날은 `LMS.classSuspendedRanges` 한 곳에서만 계산합니다. (`setClassWindows`)
+- **마감 / 마감 취소**: 마감하면 시험대비 반을 종료하고 임시 배정을 끝내, `closed_on`부터 정규 반이 수업합니다. 지난 휴강일은 그대로 남습니다. 마감 취소는 마감이 끝낸 반(`closed_class_ids`)과 배정(`reopen_end_date`)만 되돌립니다. `closed_on`이 없는 예전 마감은 종료일까지 휴강이 유지됩니다. (`close`, `reopen`)
   - 빠진 학생은 그 반에서 임시 배정된 학생과, 기간 중 그 반을 정규로 다니는 임시 배정 학생입니다.
 - **복귀일**: 휴강 반이 다시 수업하는 날로, 마지막 휴강일 다음 날입니다. 반 목록, 반 개요, 오늘 화면, 기간 상세가 모두 이 값을 씁니다. (`resumeDate`)
 - **복귀 학생**: 학생은 임시 배정이 끝난 다음 날 원래 반으로 돌아옵니다. 날짜별로 묶어 보여 줍니다. (`returns`)

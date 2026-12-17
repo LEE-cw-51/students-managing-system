@@ -231,6 +231,141 @@ describe('exam period module: commands', () => {
   });
 });
 
+describe('teacher control over 휴강 and 복귀', () => {
+  const meets = (tables, id, date) => LMS.classMeetsOnDate(tables.Classes.find((c) => c.class_id === id), date, tables.ExamPeriods);
+  const rel = (tables, id) => tables.StudentClasses.find((r) => r.id === id);
+
+  it('hand-set windows win over return dates and survive placement changes', () => {
+    const { periods, asg, tables } = fixture();
+    periods.setClassWindows('P', 'A', [{ from: '2026-11-23', to: '2026-11-30' }, { from: '2026-11-02', to: '2026-11-09' }]);
+    const off = () => ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23'].filter((d) => !meets(tables, 'A', d));
+    assert.deepEqual(off(), ['2026-11-02', '2026-11-09', '2026-11-23'], 'meets between the windows');
+    asg.endTemp('t2', '2026-11-05');
+    assert.deepEqual(off(), ['2026-11-02', '2026-11-09', '2026-11-23']);
+    const a = tables.Classes[0];
+    assert.equal(periods.classContext(a, '2026-11-09').resume_date, '2026-11-10');
+    assert.deepEqual(
+      (({ kind, from }) => ({ kind, from }))(periods.classContext(a, '2026-11-16')), { kind: 'upcoming', from: '2026-11-23' });
+    periods.setClassWindows('P', 'A', null);
+    assert.equal(meets(tables, 'A', '2026-11-09'), true, 'back to following t2, who returned on 11-06');
+  });
+
+  it('refuses windows that are reversed, overlapping, outside the period or on an exam class', () => {
+    const { periods } = fixture();
+    const set = (...w) => () => periods.setClassWindows('P', 'A', w.map(([from, to]) => ({ from, to })));
+    assert.throws(set(['2026-11-10', '2026-11-05']), /빠릅니다/);
+    assert.throws(set(['2026-11-02', '2026-11-10'], ['2026-11-10', '2026-11-12']), /겹칩니다/);
+    assert.throws(set(['2026-11-02', '2026-12-01']), /안이어야/);
+    assert.throws(set(), /한 개 이상/);
+    assert.throws(() => periods.setClassWindows('P', 'X', [{ from: '2026-11-02', to: '2026-11-03' }]), /정규 반만/);
+  });
+
+  it('unticking a class drops its windows', () => {
+    const { periods, tables } = fixture();
+    periods.setClassWindows('P', 'A', [{ from: '2026-11-02', to: '2026-11-09' }]);
+    periods.setSuspended('P', []);
+    assert.deepEqual(periodRow(tables).class_windows, {});
+    assert.equal(meets(tables, 'A', '2026-11-02'), true);
+  });
+
+  it('closing brings the class and its students back at once, and keeps past days off', () => {
+    const { periods, asg, tables } = fixture();
+    tables.StudentClasses.push({ id: 't4', student_id: 's3', class_id: 'X', start_date: '2026-11-20', end_date: '2026-11-25', status: '임시', source_class_id: 'B' });
+    periods.recomputeResume('P');
+    assert.equal(meets(tables, 'A', '2026-11-09'), false);
+    periods.close('P'); // today is 11-05
+    assert.equal(periodRow(tables).closed_on, '2026-11-05');
+    assert.equal(meets(tables, 'A', '2026-11-02'), false);
+    assert.equal(meets(tables, 'A', '2026-11-09'), true);
+    assert.deepEqual(asg.members('A', '2026-11-09').map((s) => s.student_id), ['s1', 's2']);
+    assert.deepEqual(asg.members('B', '2026-11-24').map((s) => s.student_id), ['s3'], 'a placement that had not started never happens');
+
+    const { skipped } = periods.reopen('P');
+    assert.deepEqual(skipped, []);
+    assert.equal(tables.Classes.find((c) => c.class_id === 'X').status, '운영');
+    assert.equal(meets(tables, 'A', '2026-11-09'), false);
+    assert.deepEqual([rel(tables, 't1').end_date, rel(tables, 't4').status, rel(tables, 't4').end_date], ['2026-11-12', '임시', '2026-11-25']);
+  });
+
+  it('closing keeps a lesson already recorded today in the exam class', () => {
+    const { periods, tables } = fixture();
+    tables.Lessons.push({ lesson_id: 'L1', class_id: 'X', student_id: 's1', lesson_date: '2026-11-05' });
+    periods.close('P');
+    assert.equal(periodRow(tables).closed_on, '2026-11-06');
+    assert.equal(rel(tables, 't1').end_date, '2026-11-05');
+  });
+
+  it('reopening restores only the classes closing ended, and names students it could not put back', () => {
+    const { periods, tables } = fixture();
+    tables.Classes.push({ class_id: 'X2', class_name: '먼저 끝난 반', class_type: '시험대비', status: '종료', exam_period_id: 'P', schedule: MON });
+    periods.close('P');
+    const plannedEnd = rel(tables, 't2').reopen_end_date;
+    assert.equal(plannedEnd, '2026-11-18');
+    tables.Students.find((s) => s.student_id === 's2').status = '퇴원';
+    assert.deepEqual(periods.reopen('P').skipped, ['나']);
+    assert.equal(rel(tables, 't2').reopen_end_date, plannedEnd, 'keep the plan so a later reopen can restore');
+    assert.equal(tables.Classes.find((c) => c.class_id === 'X2').status, '종료');
+    assert.throws(() => periods.reopen('P'), /마감한 시험대비 기간이 아닙니다/);
+    tables.Students.find((s) => s.student_id === 's2').status = '재원';
+    periods.close('P');
+    assert.deepEqual(periods.reopen('P').skipped, []);
+    assert.deepEqual([rel(tables, 't2').end_date, rel(tables, 't2').reopen_end_date], [plannedEnd, '']);
+  });
+
+  it('a period closed before closed_on existed keeps suspending until reopened and closed again', () => {
+    const { periods, tables } = fixture();
+    Object.assign(periodRow(tables), { status: '종료' });
+    tables.Classes.find((c) => c.class_id === 'X').status = '종료';
+    assert.equal(meets(tables, 'A', '2026-11-09'), false);
+    periods.reopen('P');
+    periods.close('P');
+    assert.equal(meets(tables, 'A', '2026-11-09'), true);
+  });
+
+  it('changing the dates moves exam classes and the placements on the old last day', () => {
+    const { periods, tables } = fixture();
+    Object.assign(tables.Classes.find((c) => c.class_id === 'X'), { start_date: '2026-11-02', end_date: '2026-11-30' });
+    rel(tables, 't2').end_date = '2026-11-30';
+    periods.updateDates('P', { start_date: '2026-11-02', end_date: '2026-12-04' });
+    assert.equal(tables.Classes.find((c) => c.class_id === 'X').end_date, '2026-12-04');
+    assert.deepEqual([rel(tables, 't1').end_date, rel(tables, 't2').end_date], ['2026-11-12', '2026-12-04']);
+    periods.updateDates('P', { start_date: '2026-11-02', end_date: '2026-11-11' });
+    assert.deepEqual([rel(tables, 't1').end_date, rel(tables, 't2').end_date], ['2026-11-11', '2026-11-11']);
+    assert.equal(periodRow(tables).title, '기말');
+    tables.Lessons.push({ lesson_id: 'L1', class_id: 'X', student_id: 's1', lesson_date: '2026-11-09' });
+    assert.throws(() => periods.updateDates('P', { start_date: '2026-11-02', end_date: '2026-11-08' }), /2026-11-09/);
+  });
+
+  it('shrinking the dates clamps hand-set windows and drops ones left outside', () => {
+    const { periods, tables } = fixture();
+    periods.setClassWindows('P', 'A', [
+      { from: '2026-11-02', to: '2026-11-09' },
+      { from: '2026-11-23', to: '2026-11-30' }
+    ]);
+    periods.updateDates('P', { start_date: '2026-11-02', end_date: '2026-11-11' });
+    assert.deepEqual(periodRow(tables).class_windows, { A: [{ from: '2026-11-02', to: '2026-11-09' }] });
+    assert.equal(meets(tables, 'A', '2026-11-09'), false);
+    periods.updateDates('P', { start_date: '2026-11-10', end_date: '2026-11-11' });
+    assert.deepEqual(periodRow(tables).class_windows, {}, 'all windows outside → follow return dates again');
+  });
+
+  it('previews a change without saving it', () => {
+    const { tables } = fixture();
+    const preview = LMS.createPeriodPreview({ table: (n) => tables[n] || [], today: () => '2026-11-05', now: () => 'now' });
+    const before = JSON.stringify(tables);
+    const closing = preview.previewPeriodChange('P', { kind: 'close' });
+    const a = closing.classes.find((c) => c.class_id === 'A');
+    assert.deepEqual(a.added, ['2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30']);
+    assert.deepEqual(closing.classes.find((c) => c.class_id === 'X').removed.slice(0, 1), ['2026-11-09'], 'past days are not reported');
+    assert.deepEqual(closing.students, ['가', '나', '다']);
+    const lifted = preview.previewPeriodChange('P', { kind: 'suspended', class_ids: [] });
+    assert.deepEqual(lifted.classes[0].added_past, ['2026-11-02']);
+    assert.ok(!lifted.classes[0].added.includes('2026-11-02'), 'past days are only in added_past');
+    assert.throws(() => preview.previewPeriodChange('P', { kind: 'nope' }), /확인할 수 없습니다/);
+    assert.equal(JSON.stringify(tables), before);
+  });
+});
+
 describe('findOrCreateForDates and createClass auto-link', () => {
   it('creates an open period, reuses overlap, and expands when the new range sticks out', () => {
     const { periods, tables } = moduleOver({});

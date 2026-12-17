@@ -8,6 +8,7 @@ import { useDirty } from '@/components/ui/useDirty';
 import { Async, EmptyState, PageSkeleton, TableScroll } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
 import { useBoot } from '@/components/shell/AppShell';
+import PeriodList from '@/components/domain/exam/PeriodList';
 import SchoolExamForm from '@/components/domain/exam/SchoolExamForm';
 import { api, apiBatch, useApi } from '@/lib/client-api';
 import { dateRange, formatDate, shortDate } from '@/lib/format';
@@ -298,6 +299,7 @@ export default function ExamsPage() {
     <Suspense fallback={<PageSkeleton />}>
       <div className="exams-page">
         <ScheduleTab />
+        <PeriodList />
       </div>
     </Suspense>
   );

@@ -141,10 +141,22 @@ describe('exams, write mode, proposals and Claude connections stay in their work
 
   it('A cannot see or delete B exam periods', async () => {
     signIn(a);
-    // Period list/detail/delete are bag-only (not browser HTTP); cross-tenant HTTP stays denied.
-    assert.equal((await callApi('getExamPeriods')).body.ok, false);
-    assert.equal((await callApi('getExamPeriodDetail', bPeriod.exam_period_id)).body.ok, false);
-    assert.equal((await callApi('deleteExamPeriod', bPeriod.exam_period_id)).body.ok, false);
+    assert.deepEqual((await callApi('getExamPeriods')).body.data, []);
+    const id = bPeriod.exam_period_id;
+    const before = await withService(b.wid, (api) => api.getExamPeriods());
+    for (const [name, ...args] of [
+      ['getExamPeriodDetail', id],
+      ['previewPeriodChange', id, { kind: 'close' }],
+      ['updateExamPeriodDates', id, { start_date: '2026-11-03', end_date: '2026-11-10' }],
+      ['setClassSuspension', id, 'CLS_1', null],
+      ['setPeriodSuspendedClasses', id, []],
+      ['closeExamPeriod', id],
+      ['reopenExamPeriod', id],
+      ['deleteExamPeriod', id] // bag-only: never over HTTP
+    ]) {
+      assert.equal((await callApi(name, ...args)).body.ok, false, name);
+    }
+    assert.deepEqual(await withService(b.wid, (api) => api.getExamPeriods()), before);
     assert.deepEqual(await bPeriods(), [bPeriod.exam_period_id]);
   });
 

@@ -1389,6 +1389,7 @@ LMS.createViews = function (ctx) {
       return {
         class_id: id, class_name: c.class_name,
         last_suspended: ctx.periods.lastSuspendedDay(period, id), resume_date: ctx.periods.resumeDate(period, id),
+        ranges: LMS.classSuspendedRanges(period, id), manual: !!LMS.classSuspensionWindows(period, id),
         returns: returns, unplaced: left
       };
     });
