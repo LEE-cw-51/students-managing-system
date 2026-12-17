@@ -15,7 +15,21 @@ var CLASS_PARAMS = {
   school_year: { type: 'string', description: '학년도 (예: 2026)' },
   semester: { type: 'string', enum: ['1', '2'], description: '학기' },
   teacher: { type: 'string', description: '담당 강사' },
-  textbook: { type: 'string', description: '교재' },
+  textbook: { type: 'string', description: '교재 이름 (한 권만 쓰는 반)' },
+  textbooks: {
+    type: 'array',
+    description: '교재 전체 목록 (여러 권을 쓰거나, 이름·기간을 고칠 때. textbook 대신 씀). 목록에 없는 기존 교재는 지워지므로 list_classes의 textbooks를 그대로 가져와 바꿀 곳만 고칩니다.',
+    items: {
+      type: 'object',
+      properties: {
+        book_id: { type: 'string', description: '기존 교재면 그 book_id, 새 교재면 비움' },
+        name: { type: 'string', description: '교재 이름' },
+        from: DATE('시작일 (모르면 비움)'),
+        to: DATE('끝낸 날 (사용 중이면 비움)')
+      },
+      required: ['name']
+    }
+  },
   weekday: { type: 'string', description: '수업 요일, /로 구분 (예: 월/수)' },
   start_time: { type: 'string', description: '시작 시간 (HH:MM)' },
   end_time: { type: 'string', description: '종료 시간 (HH:MM)' },
@@ -97,12 +111,28 @@ function clsScheduleKey_(list) {
   return JSON.stringify((list || []).map(function (s) { return [clsStr_(s.day), clsStr_(s.start), clsStr_(s.end)]; }));
 }
 
+/** Ids are left out: new books only get theirs on save. */
+function clsBookKey_(list) {
+  return JSON.stringify((list || []).map(function (b) { return [clsStr_(b.name), clsStr_(b.from), clsStr_(b.to)]; }));
+}
+
 /** Update input for updateClass: the stored row with the changes; schedule (if any) wins over weekday/time. */
 function clsMerged_(cls, changes, schedule) {
   var data = Object.assign({}, cls, changes);
   CLS_SCHEDULE_FIELDS_.forEach(function (k) { data[k] = cls[k]; });
   if (schedule) data.schedule = schedule;
   return data;
+}
+
+/** The textbook list a proposal asks for; a book_id the class does not have is a mistake, not a new book. */
+function clsBooks_(list, stored) {
+  LMS.jsonList(list).forEach(function (b) {
+    var id = clsStr_(b && b.book_id);
+    if (id && !stored.some(function (s) { return s.book_id === id; })) {
+      throw new Error('교재(' + id + ')를 찾을 수 없습니다. list_classes로 book_id를 확인하고, 새 교재는 book_id를 비워 주세요.');
+    }
+  });
+  return LMS.normalizeTextbooks(list, stored).textbooks;
 }
 
 function clsNames_(names) {
@@ -122,6 +152,8 @@ var actions = {
       fields.class_type = '정규';
       fields.status = '운영';
       var input = LMS.validateClassInput(fields, false);
+      if (clsHas_(args, 'textbooks')) fields.textbooks = clsBooks_(args.textbooks, []);
+      var bookNames = fields.textbooks ? LMS.textbookFields(fields.textbooks).textbook : input.textbook;
       var same = svc.table('Classes').filter(function (c) { return clsStr_(c.class_name) === input.class_name && clsStr_(c.status) === '운영'; });
       var label = LMS.scheduleLabel(input.schedule);
       return {
@@ -129,7 +161,7 @@ var actions = {
         target: { class_name: input.class_name },
         before: '',
         after: input.class_name,
-        text: '반 추가: 「' + input.class_name + '」 (' + [input.grade, label || '시간표 없음', input.teacher ? '담당 ' + input.teacher : '', input.textbook ? '교재 ' + input.textbook : ''].filter(Boolean).join(', ') + ')' +
+        text: '반 추가: 「' + input.class_name + '」 (' + [input.grade, label || '시간표 없음', input.teacher ? '담당 ' + input.teacher : '', bookNames ? '교재 ' + bookNames : ''].filter(Boolean).join(', ') + ')' +
           (same.length ? ' ※ 같은 이름의 운영 중인 반이 이미 있습니다(' + same.map(function (c) { return c.class_id; }).join(', ') + ')' : '')
       };
     },
@@ -148,7 +180,7 @@ var actions = {
     description: '반 정보(이름·학년·담당·교재·요일·시간·현재 진도·기본 숙제·메모)를 고칩니다. 바꿀 항목만 넣습니다. ' +
       '시간표는 요일마다 시간이 따로 저장됩니다. weekday만 바꾸면 남는 요일은 원래 시간을 그대로 두고, start_time·end_time은 모든 요일 시간이 같은 반에서만 쓸 수 있습니다. ' +
       '요일마다 시간이 다른 반(예: 화 18:00-20:00, 목 19:00-21:00)의 시간을 바꾸거나 새 요일을 더할 때는 schedule에 모든 요일의 시간을 넣습니다(weekday·시간 대신). ' +
-      '교재(textbook)를 바꾸거나 비울 때는 textbook_started_on이 필수입니다(날짜를 모르면 강사에게 묻습니다). ' +
+      '교재(textbook)를 바꾸거나 비울 때는 textbook_started_on이 필수입니다(날짜를 모르면 강사에게 묻습니다). 여러 권을 쓰는 반이거나 교재 이름·기간만 고칠 때는 textbooks로 전체 목록을 넣습니다. ' +
       '반 종료는 close_class를 씁니다. class_id는 list_classes로 찾습니다.',
     parameters: {
       type: 'object',
@@ -194,10 +226,23 @@ var actions = {
         out.schedule = input.schedule;
         diff.push('시간표 ' + (LMS.scheduleLabel(prevSchedule) || '없음') + ' → ' + (LMS.scheduleLabel(input.schedule) || '없음'));
       }
+      var stored = LMS.classTextbooks(cls);
+      if (clsHas_(args, 'textbooks')) {
+        if (out.textbook !== undefined) throw new Error('textbook과 textbooks는 한 번에 하나만 넣어 주세요.');
+        var books = clsBooks_(args.textbooks, stored);
+        if (!LMS.textbooksEqual(books, stored)) {
+          out.textbooks = books;
+          diff = diff.concat(LMS.textbookChanges(stored, books));
+          var loose = LMS.classCurriculum(cls).filter(function (u) {
+            return u.book_id && !books.some(function (b) { return b.book_id === u.book_id; });
+          }).length;
+          if (loose) diff.push('단원 ' + loose + '개가 교재 미지정이 됨');
+        }
+      }
       if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
       if (out.textbook !== undefined) {
         // Same check as the save, so a missing or too-early date fails here, not on approval.
-        LMS.applyTextbookChange(cls.textbook, cls.textbook_history, out.textbook, changes.textbook_started_on);
+        LMS.replaceTextbook(stored, out.textbook, changes.textbook_started_on);
         out.textbook_started_on = changes.textbook_started_on;
         diff.push((out.textbook ? '새 교재 시작일 ' : '교재 끝내는 날 ') + out.textbook_started_on);
       }
@@ -216,6 +261,7 @@ var actions = {
     verify: function (svc, args) {
       var row = LMS.findById(svc.table('Classes'), 'class_id', args.class_id);
       var ok = !!row && CLS_FIELDS_.every(function (k) { return args[k] === undefined || clsStr_(row[k]) === clsStr_(args[k]); }) &&
+        (!args.textbooks || clsBookKey_(LMS.classTextbooks(row)) === clsBookKey_(args.textbooks)) &&
         (!args.schedule || clsScheduleKey_(LMS.classSchedule(row)) === clsScheduleKey_(LMS.normalizeSchedule(args.schedule)));
       return { ok: ok, after: row ? clsStr_(row.class_name) : '' };
     }

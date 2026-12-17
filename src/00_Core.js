@@ -23,7 +23,8 @@ LMS.PREFIX = {
   examPeriod: 'EXP',
   schoolExam: 'SCX',
   planDraft: 'PDR',
-  unit: 'UNT'
+  unit: 'UNT',
+  textbook: 'TXB'
 };
 
 LMS.TABLES = {
@@ -33,7 +34,7 @@ LMS.TABLES = {
   ],
   Classes: [
     'class_id', 'school_year', 'semester', 'grade', 'class_name', 'teacher',
-    'weekday', 'start_time', 'end_time',     'textbook', 'textbook_history', 'current_progress',
+    'weekday', 'start_time', 'end_time', 'textbooks', 'textbook', 'textbook_history', 'current_progress',
     'class_homework', 'memo', 'status', 'created_at', 'updated_at',
     'schedule', 'class_type', 'exam_period_id', 'target_school', 'target_grade',
     'curriculum', 'cancel_dates', 'start_date', 'end_date'
@@ -128,7 +129,7 @@ LMS.CLASS_TYPES = ['정규', '시험대비', '특강'];
 LMS.ASSIGNMENT_TYPES = ['정규', '임시'];
 LMS.EXAM_STATUS = ['준비', '진행', '종료', '취소'];
 LMS.SCHOOL_EXAM_TYPES = ['중간', '기말', '기타'];
-LMS.SCHEMA_VERSION = 8;
+LMS.SCHEMA_VERSION = 9;
 LMS.SCHEMA_META_KEY = 'SCHEMA';
 LMS.TEST_STATUS = ['미실시', '실시'];
 LMS.DIFFICULTY = ['상', '중', '하'];
@@ -191,7 +192,7 @@ LMS.MCP_WRITE_MODES = ['read_only', 'proposal'];
 // Values stored by older versions and the mode they mean now.
 LMS.MCP_WRITE_MODE_LEGACY = { direct: 'proposal', claude_approve: 'proposal' };
 
-LMS.META_PREFIXES = ['STU', 'CLS', 'REL', 'LES', 'MTH', 'NTS', 'MKP', 'CSN', 'TSK', 'PLN', 'HWI', 'HWC', 'SES', 'EXP', 'SCX', 'PDR', 'UNT', 'AGC', 'AGM', 'AGP'];
+LMS.META_PREFIXES = ['STU', 'CLS', 'REL', 'LES', 'MTH', 'NTS', 'MKP', 'CSN', 'TSK', 'PLN', 'HWI', 'HWC', 'SES', 'EXP', 'SCX', 'PDR', 'UNT', 'TXB', 'AGC', 'AGM', 'AGP'];
 
 LMS.DAY_INDEX = { 0: '일', 1: '월', 2: '화', 3: '수', 4: '목', 5: '금', 6: '토' };
 
@@ -1588,11 +1589,12 @@ LMS.validateClassInput = function (data, isUpdate) {
     class_name: className,
     teacher: LMS.toStr(data.teacher),
     textbook: LMS.toStr(data.textbook),
-    current_progress: LMS.toStr(data.current_progress),
     class_homework: LMS.toStr(data.class_homework),
     memo: LMS.toStr(data.memo),
     status: status
   };
+  // A form that does not show the progress must not blank what the lesson records keep there.
+  if (has('current_progress') || !isUpdate) out.current_progress = LMS.toStr(data.current_progress);
   // Schedule is the source of truth; weekday/start/end are derived for legacy readers.
   // Updates that send neither leave the stored schedule untouched.
   if (has('schedule') || has('weekday') || !isUpdate) {
@@ -1653,21 +1655,6 @@ LMS.validateClassInput = function (data, isUpdate) {
   return out;
 };
 
-/** Units stored on the class: [{ unit_id, textbook, title, sessions }]. */
-LMS.classCurriculum = function (cls) {
-  return LMS.jsonList(cls && cls.curriculum).filter(function (u) {
-    return u && LMS.toStr(u.unit_id) && LMS.toStr(u.title);
-  }).map(function (u) {
-    return {
-      unit_id: LMS.toStr(u.unit_id),
-      textbook: LMS.toStr(u.textbook),
-      title: LMS.toStr(u.title),
-      sessions: Math.max(1, Math.min(LMS.CURRICULUM_MAX_SESSIONS, Math.round(Number(u.sessions)) || 1)),
-      completed: u.completed === true || u.completed === 'true'
-    };
-  });
-};
-
 /**
  * Validate a curriculum list. Units keep their unit_id across renames and reorders; new or
  * duplicated rows get a fresh id from makeId (the app-wide sequence, so a deleted unit's id is
@@ -1691,7 +1678,7 @@ LMS.normalizeCurriculum = function (list, makeId) {
     if (id) seen[id] = true;
     // completed: finished before plans existed (e.g. when the list is first entered mid-term).
     out.push({
-      unit_id: id, textbook: LMS.clipText(u.textbook, 100), title: title, sessions: sessions,
+      unit_id: id, book_id: u.book_id === undefined || u.book_id === null ? undefined : LMS.clipText(u.book_id, 40), textbook: LMS.clipText(u.textbook, 100), title: title, sessions: sessions,
       completed: u.completed === true || u.completed === 'true'
     });
   });
@@ -1745,73 +1732,6 @@ LMS.validateClassSessionInput = function (data) {
   if (out.test_difficulty) LMS.assertEnum(out.test_difficulty, LMS.DIFFICULTY, '난이도', true);
   if (out.test_scope !== undefined) out.test_scope = LMS.clipText(out.test_scope, 500);
   return out;
-};
-
-LMS.normalizeTextbookHistory = function (list) {
-  return LMS.jsonList(list).map(function (row) {
-    if (!row) return null;
-    var textbook = LMS.toStr(row.textbook);
-    if (!textbook) return null;
-    var from = LMS.toStr(row.from);
-    var to = LMS.toStr(row.to);
-    if (from && !LMS.isIsoDate(from)) return null;
-    if (to && !LMS.isIsoDate(to)) return null;
-    return { textbook: textbook, from: from, to: to };
-  }).filter(Boolean);
-};
-
-/** First open period for a new class. An empty name stores no history. */
-LMS.initialTextbookHistory = function (name, startDate) {
-  var textbook = LMS.toStr(name);
-  if (!textbook) return [];
-  var from = LMS.toStr(startDate);
-  if (from && !LMS.isIsoDate(from)) throw new Error('교재 시작일 형식이 올바르지 않습니다.');
-  return [{ textbook: textbook, from: from, to: '' }];
-};
-
-/** Error for a textbook change without a usable date, or '' when the change needs none. */
-LMS.textbookChangeDateError = function (previousName, nextName, date) {
-  var next = LMS.toStr(nextName);
-  if (LMS.toStr(previousName) === next || LMS.isIsoDate(LMS.toStr(date))) return '';
-  return next ? '교재를 바꿀 때는 시작일을 입력해 주세요.' : '교재를 비울 때는 끝내는 날을 입력해 주세요.';
-};
-
-/**
- * Keep the previous textbook when the name changes. For a new name, date is its first day and
- * the previous open period ends the day before. When the name is cleared, date is the last day
- * of the previous textbook. An unchanged name leaves the history as it is.
- */
-LMS.applyTextbookChange = function (previousName, history, nextName, date) {
-  var prev = LMS.toStr(previousName);
-  var next = LMS.toStr(nextName);
-  var rows = LMS.normalizeTextbookHistory(history);
-  if (prev === next) return { textbook: next, textbook_history: rows };
-  var problem = LMS.textbookChangeDateError(prev, next, date);
-  if (problem) throw new Error(problem);
-  var day = LMS.toStr(date);
-  if (!rows.length && prev) rows.push({ textbook: prev, from: '', to: '' });
-  var end = next ? LMS.addDays(day, -1) : day;
-  rows.forEach(function (r) {
-    if (r.to) return;
-    if (r.from && end < r.from) {
-      throw new Error(next ? '새 교재 시작일은 이전 교재가 시작된 다음 날부터 고를 수 있습니다.'
-        : '교재를 끝내는 날은 이전 교재 시작일부터 고를 수 있습니다.');
-    }
-    r.to = end;
-  });
-  if (next) rows.push({ textbook: next, from: day, to: '' });
-  return { textbook: next, textbook_history: rows };
-};
-
-/**
- * 교재 이력 shaped for the class screens, oldest first: { textbook, from, to, current, label }.
- * current is the open period; label is e.g. "개념원리 (2026-03-01 ~ 2026-05-31)" or "… ~ 사용 중)".
- */
-LMS.textbookTimeline = function (history) {
-  return LMS.normalizeTextbookHistory(history).map(function (r) {
-    var span = (r.from || '시작일 없음') + ' ~ ' + (r.to || '사용 중');
-    return { textbook: r.textbook, from: r.from, to: r.to, current: !r.to, label: r.textbook + ' (' + span + ')' };
-  });
 };
 
 /** Identity of a school exam: same year/semester/type/school+grade (and title for 기타). */

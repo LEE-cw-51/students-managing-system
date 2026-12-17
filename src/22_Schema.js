@@ -9,7 +9,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
 }
 
 /**
- * ctx: table, saveTable.
+ * ctx: table, saveTable, nextIds.
  * Callers run commands inside the service transaction.
  */
 LMS.createSchema = function (ctx) {
@@ -74,6 +74,22 @@ LMS.createSchema = function (ctx) {
     if (changed) saveTable('Classes', classes);
   }
 
+  /**
+   * v9: the textbook name and its history become Classes.textbooks with ids, and units point at their
+   * book by id. The old fields stay as they are. A class that already has the list is left alone.
+   */
+  function migrateToV9_() {
+    var classes = table('Classes');
+    if (classes.every(LMS.hasTextbookList)) return;
+    saveTable('Classes', classes.map(function (c) {
+      if (LMS.hasTextbookList(c)) return c;
+      var books = LMS.classTextbooks(c).map(function (b) {
+        return Object.assign({}, b, { book_id: ctx.nextIds(LMS.PREFIX.textbook, 1)[0] });
+      });
+      return Object.assign({}, c, { textbooks: books, curriculum: LMS.linkUnits(LMS.jsonList(c.curriculum).filter(Boolean), books) });
+    }));
+  }
+
   /** Bring stored tables up to LMS.SCHEMA_VERSION. Returns true when anything ran. */
   function ensureSchema() {
     var version = schemaVersion_();
@@ -85,6 +101,7 @@ LMS.createSchema = function (ctx) {
     }
     if (version < 7) migrateToV7_();
     if (version < 8) migrateToV8_();
+    if (version < 9) migrateToV9_();
     var meta = table('_Meta');
     var row = LMS.findById(meta, 'prefix', LMS.SCHEMA_META_KEY);
     if (!row) {

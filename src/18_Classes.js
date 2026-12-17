@@ -38,11 +38,34 @@ LMS.createClasses = function (ctx) {
   function getClass(classId) {
     var cls = ctx.requireClass(classId);
     var roster = getClassRoster(classId);
-    return Object.assign({}, cls, { students: roster, student_count: roster.length });
+    return Object.assign({}, cls, {
+      textbooks: LMS.classTextbooks(cls),
+      curriculum: LMS.classCurriculum(cls),
+      students: roster, student_count: roster.length
+    });
   }
 
   function newUnitId_() {
     return ctx.nextIds(LMS.PREFIX.unit, 1)[0];
+  }
+
+  function newBookId_() {
+    return ctx.nextIds(LMS.PREFIX.textbook, 1)[0];
+  }
+
+  /**
+   * The textbook list this input asks for, as normalizeTextbooks returns it, or null when it asks for
+   * no change. Callers often send the whole stored row back, so a field counts only when it differs.
+   */
+  function nextTextbooks_(row, data) {
+    var stored = LMS.classTextbooks(row);
+    var sent = function (key) { return data[key] !== undefined && data[key] !== null; };
+    var listChanged = sent('textbooks') && !LMS.textbooksEqual(LMS.jsonList(data.textbooks), stored);
+    var nameChanged = sent('textbook') && LMS.toStr(data.textbook) !== LMS.toStr(row.textbook);
+    if (listChanged && nameChanged) throw new Error('교재 이름(textbook)과 교재 목록(textbooks)은 한 번에 하나만 바꿀 수 있습니다.');
+    if (listChanged) return LMS.normalizeTextbooks(data.textbooks, stored, newBookId_);
+    if (nameChanged) return LMS.normalizeTextbooks(LMS.replaceTextbook(stored, data.textbook, data.textbook_started_on), stored, newBookId_);
+    return null;
   }
 
   function createClass(data) {
@@ -81,11 +104,15 @@ LMS.createClasses = function (ctx) {
         input.exam_period_id = LMS.toStr(period.exam_period_id);
       }
     }
+    var startedOn = LMS.toStr(data.textbook_started_on);
+    var firstBook = input.textbook ? [{ name: input.textbook, from: startedOn }] : [];
+    var books = LMS.normalizeTextbooks(LMS.jsonList(data.textbooks).length ? data.textbooks : firstBook, [], newBookId_);
+    if (input.curriculum) input.curriculum = LMS.linkUnits(input.curriculum, books.textbooks, books.ids);
     var id = ctx.nextIds('CLS', 1)[0];
     var ts = ctx.now();
-    var row = Object.assign({}, input, {
+    var row = Object.assign({}, input, LMS.textbookFields(books.textbooks), {
       class_id: id,
-      textbook_history: LMS.initialTextbookHistory(input.textbook, data.textbook_started_on),
+      textbooks: books.textbooks,
       created_at: ts,
       updated_at: ts
     });
@@ -140,21 +167,15 @@ LMS.createClasses = function (ctx) {
       input.exam_period_id = '';
     }
     var closing = input.status === '종료' && LMS.toStr(row.status) !== '종료';
-    var prevTextbook = LMS.toStr(row.textbook);
-    var prevHistory = row.textbook_history;
-    var sentTextbook = Object.prototype.hasOwnProperty.call(data, 'textbook') && data.textbook !== undefined;
+    var books = nextTextbooks_(row, data);
+    var units = input.curriculum || (books ? LMS.classCurriculum(row) : null);
+    delete input.textbook;
+    if (units) input.curriculum = LMS.linkUnits(units, books ? books.textbooks : LMS.classTextbooks(row), books && books.ids);
+    if (books) Object.assign(input, LMS.textbookFields(books.textbooks), { textbooks: books.textbooks });
     Object.keys(input).forEach(function (k) {
       if (k === 'class_id') return;
       row[k] = input[k];
     });
-    if (sentTextbook) {
-      var applied = LMS.applyTextbookChange(prevTextbook, prevHistory, input.textbook, data.textbook_started_on);
-      row.textbook = applied.textbook;
-      row.textbook_history = applied.textbook_history;
-    } else {
-      row.textbook = prevTextbook;
-      row.textbook_history = prevHistory;
-    }
     row.updated_at = ctx.now();
     saveTable('Classes', rows);
     if (nextType === '시험대비' && linkedPeriod && assignments.clampTempToClass) {

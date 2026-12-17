@@ -842,6 +842,12 @@ th[aria-sort] .sort-arrow { opacity: 1; color: var(--accent); }
 }
 .curriculum-rows { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .curriculum-rows li { display: grid; grid-template-columns: minmax(0, 1fr) 56px auto auto auto; gap: 6px; align-items: center; }
+ul.book-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.book-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.book-row > input { flex: 1 1 180px; min-width: 0; }
+.book-date { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.book-date input { width: 150px; }
+.unit-group + .unit-group { border-top: 1px solid var(--line); padding-top: 12px; }
 .curriculum-done { font-weight: 500; font-size: 13px; }
 .curriculum-rows .curriculum-sessions { text-align: right; }
 @media (max-width: 640px) {

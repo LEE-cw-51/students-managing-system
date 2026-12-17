@@ -22,6 +22,8 @@ LMS.createViews = function (ctx) {
       schedule: schedule,
       schedule_label: LMS.scheduleLabel(schedule),
       class_type: LMS.toStr(cls.class_type) || '정규',
+      textbooks: LMS.classTextbooks(cls),
+      curriculum: LMS.classCurriculum(cls),
       textbook_timeline: LMS.textbookTimeline(cls.textbook_history)
     });
   }
@@ -156,6 +158,7 @@ LMS.createViews = function (ctx) {
         grade: c.grade,
         teacher: c.teacher,
         textbook: c.textbook,
+        textbooks: LMS.classTextbooks(c),
         current_progress: c.current_progress,
         status: c.status,
         class_type: LMS.toStr(c.class_type) || '정규',
