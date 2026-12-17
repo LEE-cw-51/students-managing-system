@@ -59,6 +59,40 @@ describe('several textbooks in a class', () => {
     assert.equal(again.textbooks[1].book_id, 'TXB_000003');
   });
 
+  it('removing one of two same-named books leaves its units 교재 미지정 (no name reattach)', () => {
+    const api = LMS.createService(createMemoryStore({ today: TODAY }));
+    const cls = api.createClass({
+      class_name: 'A반',
+      textbooks: [
+        book('new-1', 'A', '', '2026-03-31'),
+        book('new-2', 'B', '2026-04-01', '2026-05-31'),
+        book('new-3', 'A', '2026-06-01')
+      ],
+      curriculum: [
+        { book_id: 'new-1', title: '과거 A 단원', sessions: 1 },
+        { book_id: 'new-3', title: '현재 A 단원', sessions: 1 }
+      ]
+    });
+    const pastA = cls.textbooks[0].book_id;
+    const currentA = cls.textbooks[2].book_id;
+    const next = api.updateClass(Object.assign({}, cls, {
+      textbooks: cls.textbooks.filter((b) => b.book_id !== pastA)
+    }));
+    assert.deepEqual(
+      next.curriculum.map((u) => [u.title, u.book_id, u.textbook]),
+      [['과거 A 단원', '', 'A'], ['현재 A 단원', currentA, 'A']]
+    );
+    const ids = (c) => c.curriculum.map((u) => u.book_id);
+    assert.deepEqual(ids(api.getClass(cls.class_id)), ['', currentA], 'reading does not reattach it');
+    assert.deepEqual(ids(api.updateClass(Object.assign({}, api.getClass(cls.class_id), { memo: '메모' }))), ['', currentA], 'nor does a later save');
+  });
+
+  it('matches units by name only when they carry no book_id field', () => {
+    const { api, cls } = twoBooks();
+    const next = api.updateClass(Object.assign({}, cls, { curriculum: [{ title: '옛 화면', textbook: '쎈' }, { title: '미지정', textbook: '쎈', book_id: '' }] }));
+    assert.deepEqual(next.curriculum.map((u) => u.book_id), ['TXB_000002', '']);
+  });
+
   it('changes nothing about the books on a memo edit, a progress-only form or a close', () => {
     const { api, cls } = twoBooks();
     api.updateClass(Object.assign({}, cls, { current_progress: '3단원' }));

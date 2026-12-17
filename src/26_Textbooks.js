@@ -150,8 +150,11 @@ LMS.textbookFields = function (books) {
 };
 
 /**
- * Point units at their textbook: by book_id (through `ids` for keys of books saved just now), else by
- * name (a book in use first, then the latest). A unit of no listed book keeps its old name as text.
+ * Point units at their textbook by book_id (through `ids` for keys of books saved just now).
+ * book_id '' means 교재 미지정 and stays that way, also when its old name matches another book: deleting
+ * one of two same-named books (A→B→A) must not hand its units to the other. Only a unit that has no
+ * book_id field at all (older data or an older screen) is matched by name: a book in use first, then
+ * the latest.
  */
 LMS.linkUnits = function (units, books, ids) {
   var byId = {};
@@ -159,9 +162,15 @@ LMS.linkUnits = function (units, books, ids) {
   return (units || []).map(function (u) {
     var sent = LMS.toStr(u.book_id);
     var name = LMS.toStr(u.textbook);
+    if (u.book_id !== undefined && u.book_id !== null) {
+      var book = byId[(ids && ids[sent]) || sent];
+      return Object.assign({}, u, { book_id: book ? book.book_id : '', textbook: book ? book.name : name });
+    }
     var same = (books || []).filter(function (b) { return name && b.name === name; });
-    var book = byId[(ids && ids[sent]) || sent] || LMS.openTextbooks(same)[0] || same[same.length - 1];
-    return Object.assign({}, u, { book_id: book ? book.book_id : '', textbook: book ? book.name : name });
+    var match = LMS.openTextbooks(same)[0] || same[same.length - 1];
+    // Books of a row read before the migration have no id yet: leave the unit open to a later match.
+    if (match && !match.book_id) return u;
+    return Object.assign({}, u, { book_id: match ? match.book_id : '', textbook: name });
   });
 };
 
@@ -172,7 +181,7 @@ LMS.classCurriculum = function (cls) {
   }).map(function (u) {
     return {
       unit_id: LMS.toStr(u.unit_id),
-      book_id: LMS.toStr(u.book_id),
+      book_id: u.book_id,
       textbook: LMS.toStr(u.textbook),
       title: LMS.toStr(u.title),
       sessions: Math.max(1, Math.min(LMS.CURRICULUM_MAX_SESSIONS, Math.round(Number(u.sessions)) || 1)),

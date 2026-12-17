@@ -1678,7 +1678,7 @@ LMS.normalizeCurriculum = function (list, makeId) {
     if (id) seen[id] = true;
     // completed: finished before plans existed (e.g. when the list is first entered mid-term).
     out.push({
-      unit_id: id, book_id: LMS.clipText(u.book_id, 40), textbook: LMS.clipText(u.textbook, 100), title: title, sessions: sessions,
+      unit_id: id, book_id: u.book_id === undefined || u.book_id === null ? undefined : LMS.clipText(u.book_id, 40), textbook: LMS.clipText(u.textbook, 100), title: title, sessions: sessions,
       completed: u.completed === true || u.completed === 'true'
     });
   });
