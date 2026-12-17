@@ -353,11 +353,12 @@ LMS.createViews = function (ctx) {
         date: d,
         weekday: LMS.weekdayName(d),
         items: classItems.map(function (it) {
-          return { item_id: it.item_id, title: it.title, scope: 'class', student_id: '' };
+          return { item_id: it.item_id, book_id: LMS.toStr(it.book_id), title: it.title, scope: 'class', student_id: '' };
         }),
         personal_items: items.filter(function (it) { return !LMS.isClassHomeworkItem(it); }).map(function (it) {
           return {
             item_id: it.item_id,
+            book_id: LMS.toStr(it.book_id),
             title: it.title,
             scope: 'student',
             student_id: LMS.toStr(it.student_id)
@@ -1008,6 +1009,7 @@ LMS.createViews = function (ctx) {
           var status = check ? (LMS.homeworkGrade(check.status) || '미확인') : '미확인';
           return {
             item_id: LMS.toStr(it.item_id),
+            book_id: LMS.toStr(it.book_id),
             title: it.title,
             sort_order: Number(it.sort_order || 0),
             scope: LMS.isClassHomeworkItem(it) ? 'class' : 'student',

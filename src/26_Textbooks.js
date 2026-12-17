@@ -279,6 +279,15 @@ LMS.planProgressByBook = function (plan, curriculum) {
   return out;
 };
 
+/** Books that kept their id but got another name: { book_id: new name }. */
+LMS.renamedTextbooks = function (before, after) {
+  var names = {};
+  after.forEach(function (b) {
+    if (b.book_id && before.some(function (p) { return p.book_id === b.book_id && p.name !== b.name; })) names[b.book_id] = b.name;
+  });
+  return names;
+};
+
 /** What changed between two lists, as short Korean lines (AI proposals show these before approval). */
 LMS.textbookChanges = function (before, after) {
   var span = function (b) { return (b.from || '시작일 없음') + ' ~ ' + (b.to || '사용 중'); };

@@ -41,7 +41,7 @@ LMS.createHomework = function (ctx) {
 
   function enrichHomeworkItem_(it) {
     var studentId = LMS.toStr(it.student_id);
-    return {
+    return Object.assign(LMS.homeworkItemBook(it), {
       item_id: it.item_id,
       lesson_date: it.lesson_date,
       class_id: it.class_id,
@@ -50,7 +50,7 @@ LMS.createHomework = function (ctx) {
       student_id: studentId,
       scope: studentId ? 'student' : 'class',
       legacy: !!it.legacy
-    };
+    });
   }
 
   function homeworkReplaceOn_(date, classId, studentId) {
@@ -113,75 +113,22 @@ LMS.createHomework = function (ctx) {
   /**
    * Upsert checklist rows for one owner (class-shared when studentId is empty). Leaves other
    * owners' rows on the same date alone so personal homework survives a class-list edit.
+   * lines: resolveItems output; which stored row each one keeps is LMS.matchHomeworkRows.
    */
-  function replaceHomeworkItems_(date, classId, studentId, incoming) {
+  function replaceHomeworkItems_(date, classId, studentId, lines) {
     studentId = LMS.toStr(studentId);
     var rows = table('HomeworkItems');
     var others = rows.filter(function (row) {
       if (LMS.toStr(row.lesson_date) !== date || LMS.toStr(row.class_id) !== classId) return true;
       return LMS.toStr(row.student_id) !== studentId;
     });
-    var existing = rows.filter(function (row) {
-      return LMS.toStr(row.lesson_date) === date &&
-        LMS.toStr(row.class_id) === classId &&
-        LMS.toStr(row.student_id) === studentId;
-    }).sort(function (a, b) {
-      var so = (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0);
-      if (so) return so;
-      return LMS.toStr(a.item_id).localeCompare(LMS.toStr(b.item_id));
-    });
-    var byId = {};
-    existing.forEach(function (row) { byId[LMS.toStr(row.item_id)] = row; });
-    var unused = existing.slice();
-    var planned = [];
-    var createCount = 0;
+    var existing = rows.filter(function (row) { return others.indexOf(row) === -1; });
+    var match = LMS.matchHomeworkRows(existing, lines);
+    var createCount = match.rows.filter(function (row) { return !row; }).length;
 
-    function takeUnused(pred) {
-      for (var i = 0; i < unused.length; i++) {
-        if (pred(unused[i], i)) {
-          return unused.splice(i, 1)[0];
-        }
-      }
-      return null;
-    }
-
-    incoming.forEach(function (inc) {
-      var match = null;
-      if (inc.item_id && byId[inc.item_id] && LMS.toStr(byId[inc.item_id].student_id) === studentId) {
-        match = takeUnused(function (row) {
-          return LMS.toStr(row.item_id) === inc.item_id;
-        });
-      }
-      if (!match) {
-        match = takeUnused(function (row) {
-          return LMS.toStr(row.title) === inc.title;
-        });
-      }
-      if (!match && unused.length) {
-        // Rename in place so checks stay attached when slots are edited.
-        match = unused.shift();
-      }
-      if (match) {
-        planned.push({
-          item_id: match.item_id,
-          title: inc.title,
-          created_at: match.created_at,
-          isNew: false
-        });
-      } else {
-        createCount += 1;
-        planned.push({
-          item_id: '',
-          title: inc.title,
-          created_at: '',
-          isNew: true
-        });
-      }
-    });
-
-    var oldItems = existing.slice();
-    var oldChecks = table('HomeworkChecks').filter(function (c) { return !!byId[LMS.toStr(c.item_id)]; });
-    var removedIds = unused.map(function (row) { return LMS.toStr(row.item_id); });
+    var existingIds = existing.map(function (row) { return LMS.toStr(row.item_id); });
+    var oldChecks = table('HomeworkChecks').filter(function (c) { return existingIds.indexOf(LMS.toStr(c.item_id)) !== -1; });
+    var removedIds = match.removed.map(function (row) { return LMS.toStr(row.item_id); });
     if (removedIds.length) {
       var checks = table('HomeworkChecks').filter(function (c) {
         return removedIds.indexOf(LMS.toStr(c.item_id)) === -1;
@@ -192,45 +139,54 @@ LMS.createHomework = function (ctx) {
     var ts = ctx.now();
     var newIds = createCount ? ctx.nextIds('HWI', createCount) : [];
     var idPos = 0;
-    var saved = planned.map(function (plan, idx) {
-      var itemId = plan.isNew ? newIds[idPos++] : plan.item_id;
+    var saved = lines.map(function (line, idx) {
+      var row = match.rows[idx];
       return {
-        item_id: itemId,
+        item_id: row ? row.item_id : newIds[idPos++],
         lesson_date: date,
         class_id: classId,
-        title: plan.title,
+        title: line.title,
         sort_order: idx,
         student_id: studentId,
-        created_at: plan.isNew ? ts : (plan.created_at || ts),
-        updated_at: ts
+        created_at: (row && row.created_at) || ts,
+        updated_at: ts,
+        book_id: line.book_id,
+        book_name: line.book_name,
+        text: line.text
       };
     });
     saveTable('HomeworkItems', others.concat(saved));
     sessionSync.afterHomeworkChanged(date, classId);
-    regradeCheckedLesson_(date, classId, oldItems, oldChecks);
+    regradeCheckedLesson_(date, classId, existing, oldChecks);
     return saved;
   }
 
-  function parseHomeworkIncoming_(data) {
-    var incoming = [];
-    if (Array.isArray(data.items)) {
-      data.items.forEach(function (it) {
-        if (typeof it === 'string') {
-          var s = LMS.toStr(it);
-          if (s) incoming.push({ title: s, item_id: '' });
-          return;
-        }
-        var t = LMS.toStr(it && it.title);
-        if (!t) return;
-        incoming.push({ title: t, item_id: LMS.toStr(it && it.item_id) });
-      });
-    } else if (Array.isArray(data.titles)) {
-      data.titles.forEach(function (t) {
-        var s = LMS.toStr(t);
-        if (s) incoming.push({ title: s, item_id: '' });
-      });
-    }
-    return incoming;
+  /** Sent homework lines of a day with their textbook and title settled (LMS.resolveHomeworkItems). */
+  function resolveItems(date, classId, list) {
+    var stored = sessionSync.homeworkItems(date, classId);
+    return LMS.resolveHomeworkItems(list, LMS.homeworkBooks(LMS.classTextbooks(ctx.requireClass(classId)), stored), stored);
+  }
+
+  function sentItems_(date, classId, data) {
+    return resolveItems(date, classId, Array.isArray(data.items) ? data.items : data.titles);
+  }
+
+  /**
+   * Give items of renamed textbooks their new name and title, and the student lessons of those days the
+   * new homework text. names: { book_id: new name }.
+   */
+  function renameBooks(classId, names) {
+    var dates = {};
+    var rows = table('HomeworkItems').map(function (row) {
+      var book = LMS.homeworkItemBook(row);
+      var name = names[book.book_id];
+      if (LMS.toStr(row.class_id) !== LMS.toStr(classId) || !name || name === book.book_name) return row;
+      dates[LMS.toStr(row.lesson_date)] = true;
+      return Object.assign({}, row, { book_name: name, title: LMS.homeworkTitle(name, book.text), updated_at: ctx.now() });
+    });
+    if (!Object.keys(dates).length) return;
+    saveTable('HomeworkItems', rows);
+    Object.keys(dates).forEach(function (date) { sessionSync.afterHomeworkChanged(date, classId); });
   }
 
   function saveSessionHomework(data) {
@@ -239,7 +195,7 @@ LMS.createHomework = function (ctx) {
     var classId = LMS.toStr(data.class_id);
     ctx.requireClass(classId);
     if (!LMS.isIsoDate(date)) throw new Error('수업 날짜가 올바르지 않습니다.');
-    replaceHomeworkItems_(date, classId, '', parseHomeworkIncoming_(data));
+    replaceHomeworkItems_(date, classId, '', sentItems_(date, classId, data));
     return getSessionHomework(date, classId);
   }
 
@@ -257,7 +213,7 @@ LMS.createHomework = function (ctx) {
         data.replace_class !== undefined ? data.replace_class : data.homework_replace_class);
     }
     if (Array.isArray(data.items) || Array.isArray(data.titles)) {
-      replaceHomeworkItems_(date, classId, studentId, parseHomeworkIncoming_(data));
+      replaceHomeworkItems_(date, classId, studentId, sentItems_(date, classId, data));
     } else {
       sessionSync.afterHomeworkChanged(date, classId);
     }
@@ -389,6 +345,18 @@ LMS.createHomework = function (ctx) {
     return LMS.homeworkItemsForStudent(items, studentId, homeworkReplaceOn_(date, classId, studentId));
   }
 
+  /** Stored letters of the homework a student lesson checked (the items given at the lesson before it). */
+  function checkedStatuses(lesson) {
+    var cls = LMS.findById(table('Classes'), 'class_id', lesson.class_id);
+    var date = cls && LMS.isIsoDate(LMS.toStr(lesson.lesson_date)) ? priorLessonDate_(cls, lesson.lesson_date) : '';
+    if (!date) return [];
+    var ids = effectiveHomeworkItems_(sessionSync.homeworkItems(date, cls.class_id), date, cls.class_id, lesson.student_id)
+      .map(function (it) { return LMS.toStr(it.item_id); });
+    return table('HomeworkChecks').filter(function (c) {
+      return LMS.toStr(c.student_id) === LMS.toStr(lesson.student_id) && ids.indexOf(LMS.toStr(c.item_id)) !== -1;
+    }).map(function (c) { return LMS.toStr(c.status).toUpperCase(); }).filter(Boolean);
+  }
+
   function saveHomeworkChecks(data) {
     data = data || {};
     var date = LMS.toStr(data.lesson_date || data.assigned_date || data.date);
@@ -431,8 +399,9 @@ LMS.createHomework = function (ctx) {
       if (!itemId && c.title) {
         var byTitle = effectiveHomeworkItems_(items, date, classId, studentId).filter(function (it) {
           return LMS.toStr(it.title) === LMS.toStr(c.title);
-        })[0];
-        if (byTitle) itemId = LMS.toStr(byTitle.item_id);
+        });
+        if (byTitle.length > 1) throw new Error('같은 제목의 숙제가 여러 개입니다: ' + LMS.toStr(c.title) + '. 항목 번호(item_id)로 골라 주세요.');
+        if (byTitle.length) itemId = LMS.toStr(byTitle[0].item_id);
       }
       var item = itemById[itemId];
       if (!item) throw new Error('숙제 항목을 찾을 수 없습니다.');
@@ -441,7 +410,7 @@ LMS.createHomework = function (ctx) {
       if (owner && owner !== studentId) throw new Error('다른 학생의 개인 숙제는 확인할 수 없습니다.');
       var raw = LMS.toStr(c.status);
       var status = raw ? LMS.homeworkGrade(raw) : '';
-      if (raw && !status) throw new Error('숙제 등급은 A부터 F까지입니다.');
+      if (raw && !status) throw new Error('숙제 등급은 A, B, C 중 하나입니다.');
       studentIds[studentId] = true;
       var key = itemId + '|' + studentId;
       if (!status) {
@@ -597,6 +566,9 @@ LMS.createHomework = function (ctx) {
 
   return {
     getSessionHomework: getSessionHomework,
+    resolveItems: resolveItems,
+    renameBooks: renameBooks,
+    checkedStatuses: checkedStatuses,
     saveSessionHomework: saveSessionHomework,
     saveStudentHomeworkItems: saveStudentHomeworkItems,
     saveHomeworkChecks: saveHomeworkChecks,

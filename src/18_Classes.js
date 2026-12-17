@@ -169,6 +169,8 @@ LMS.createClasses = function (ctx) {
     var closing = input.status === '종료' && LMS.toStr(row.status) !== '종료';
     var books = nextTextbooks_(row, data);
     var units = input.curriculum || (books ? LMS.classCurriculum(row) : null);
+    var renamed = books ? LMS.renamedTextbooks(LMS.classTextbooks(row), books.textbooks) : {};
+    var recordedBefore = ctx.sessionSync.recordedProgress(row.class_id);
     delete input.textbook;
     if (units) input.curriculum = LMS.linkUnits(units, books ? books.textbooks : LMS.classTextbooks(row), books && books.ids);
     if (books) Object.assign(input, LMS.textbookFields(books.textbooks), { textbooks: books.textbooks });
@@ -182,7 +184,10 @@ LMS.createClasses = function (ctx) {
       assignments.clampTempToClass(row, linkedPeriod);
     }
     if (closing && LMS.toStr(row.class_type) !== '시험대비') assignments.endForClassClose(row.class_id);
-    return row;
+    if (!Object.keys(renamed).length) return row;
+    ctx.sessionSync.renameBooks(row.class_id, renamed, recordedBefore);
+    ctx.homework.renameBooks(row.class_id, renamed);
+    return LMS.findById(table('Classes'), 'class_id', row.class_id);
   }
 
   function closeClass(classId) {

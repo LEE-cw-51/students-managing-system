@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import LMS from '../../../src/00_Core.js';
 import { Async, EmptyState, Kpi, TableScroll } from '@/components/ui/Feedback';
 import GradeTrend from '@/components/ui/GradeTrend';
 import Modal from '@/components/ui/Modal';
@@ -510,18 +511,18 @@ export function HomeworkTab({ studentId }) {
 
   return (
     <div className="stack">
-      <div className="split"><span className="muted">수업일에 낸 숙제입니다. 항목마다 A–F를 고르면 평균으로 그날의 과제 등급이 계산됩니다. 숙제 완료는 A일 때만입니다.</span><RangePicker value={r.range} onChange={r.setRange} /></div>
+      <div className="split"><span className="muted">수업일에 낸 숙제입니다. 항목마다 A(잘함)·B(보통)·C(미흡)를 고르면 평균으로 그날의 과제 등급이 계산됩니다. 숙제 완료는 A일 때만입니다.</span><RangePicker value={r.range} onChange={r.setRange} /></div>
       <Async state={state}>
         {(d) => (
           <>
             <div className="kpis">
               <Kpi label="완료율" value={percent(d.rate)} note={`확인한 숙제 ${d.checked}개 중 A`} />
-              <Kpi label="숙제 평균 점수" value={pointsLabel(d.average)} note="A 100 · B 89 · C 79 · D 69 · E 59 · F 50" />
+              <Kpi label="숙제 평균 점수" value={pointsLabel(d.average)} note={LMS.ASSIGNMENT.map((g) => `${g} ${LMS.ASSIGNMENT_POINTS[g]}`).join(' · ')} />
               <Kpi label="미완료" value={`${d.missing.length}개`} note="A가 아닌 숙제" tone={d.missing.length ? 'warn' : undefined} />
             </div>
             {d.missing.length ? (
               <section className="card">
-                <h3>미완료 숙제 (B–F)</h3>
+                <h3>미완료 숙제 (B·C)</h3>
                 <ul className="stack-sm" style={{ margin: 0, paddingLeft: 18 }}>
                   {d.missing.map((x, i) => <li key={i}>{shortDate(x.date)} · {x.class_name} — {x.title}</li>)}
                 </ul>
@@ -551,7 +552,7 @@ export function HomeworkTab({ studentId }) {
                                     onChange={(e) => setStatus(row, it, e.target.value)}
                                   >
                                     <option value="">미입력</option>
-                                    {['A', 'B', 'C', 'D', 'E', 'F'].map((g) => <option key={g} value={g}>{g}</option>)}
+                                    {LMS.ASSIGNMENT.map((g) => <option key={g} value={g}>{g}</option>)}
                                   </select>
                                 </label>
                               );

@@ -115,7 +115,7 @@ describe('agent write action registry: preview and apply', () => {
         assert.throws(() => LMS.agentActions.preview(untouchedSvc, a.name, over), new RegExp('한 번에 ' + max + a.limits[k] + '까지'), a.name);
       });
     });
-    assert.equal(limited, 10);
+    assert.equal(limited, 12);
   });
 
   it('every registered action answers empty input with a proposal or a Korean error, never a crash', () => {

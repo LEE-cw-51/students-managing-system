@@ -13,7 +13,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
  * ctx: table, requireClass, requireStudent, assignments, examPeriods_, sessionSync,
  * lessons ports from createLessons (getLessons, getClassSession, getClassSessionNotice,
  * saveClassSession, saveLessonsBatch), homework ports from createHomework
- * (getSessionHomework, saveHomeworkChecks, saveSessionHomework, saveStudentHomeworkItems,
+ * (getSessionHomework, resolveHomeworkItems, saveHomeworkChecks, saveSessionHomework, saveStudentHomeworkItems,
  * homeworkReplaceOn_, enrichHomeworkItem_, priorLessonDate_), studentBadges(student),
  * getClassPlan, setDailyPlanDone(classId, date, status).
  * Callers run commands inside the service transaction.
@@ -145,6 +145,7 @@ LMS.createClassDayRecording = function (ctx) {
         }),
         checks_by_student: priorChecksByStudent
       } : null,
+      homework_books: LMS.homeworkBooks(LMS.textbooksOn(LMS.classTextbooks(cls), date), todayHomework.items),
       today_homework: {
         lesson_date: date,
         items: (todayHomework.class_items || todayHomework.items.filter(LMS.isClassHomeworkItem)),
@@ -186,20 +187,11 @@ LMS.createClassDayRecording = function (ctx) {
       : (existingSession ? existingSession.test_difficulty : '');
     var classProgress = LMS.toStr(sessionInput.progress !== undefined ? sessionInput.progress
       : (existingSession ? existingSession.progress : '')).trim();
-    var classHwTitles = (Array.isArray(p.homework_items) ? p.homework_items : []).map(function (it) {
-      return LMS.toStr(typeof it === 'string' ? it : it && it.title);
-    }).filter(Boolean);
+    // Settled once, so the items and the homework text of the student rows below say the same.
+    var classItems = ctx.resolveHomeworkItems(date, classId, p.homework_items);
     var personalByStudent = {};
     students.forEach(function (s) {
-      var sid = LMS.toStr(s.student_id);
-      var titles = [];
-      if (Array.isArray(s.personal_homework)) {
-        s.personal_homework.forEach(function (it) {
-          var t = LMS.toStr(typeof it === 'string' ? it : it && it.title);
-          if (t) titles.push(t);
-        });
-      }
-      personalByStudent[sid] = titles;
+      personalByStudent[LMS.toStr(s.student_id)] = ctx.resolveHomeworkItems(date, classId, s.personal_homework);
     });
 
     var buildRow = function (s, grade) {
@@ -213,7 +205,7 @@ LMS.createClassDayRecording = function (ctx) {
       }
       if (tested && !ownPaper && LMS.isBlank(maxScore)) throw new Error('테스트 만점을 입력해 주세요.');
       var replace = LMS.normalizeHomeworkReplaceClass(s.homework_replace_class);
-      var hwTitles = replace ? (personalByStudent[sid] || []) : classHwTitles.concat(personalByStudent[sid] || []);
+      var rowItems = replace ? personalByStudent[sid] : classItems.concat(personalByStudent[sid]);
       var ownText = LMS.toStr(s.progress).trim();
       // Own progress equal to the class progress would stop following later class edits.
       var own = LMS.toStr(s.progress_own) === 'Y' && ownText !== '' && ownText !== classProgress;
@@ -230,7 +222,7 @@ LMS.createClassDayRecording = function (ctx) {
         test_title: ownPaper ? LMS.toStr(s.test_title) : '',
         assignment_completion: LMS.toStr(s.assignment_completion) || grade || '',
         concentration: absent ? 'ABSENT' : LMS.toStr(s.concentration),
-        homework: hwTitles.join('\n'),
+        homework: LMS.joinHomeworkTitles(rowItems),
         special_note: LMS.toStr(s.special_note),
         student_notice: LMS.toStr(s.student_notice),
         homework_replace_class: replace,
@@ -262,7 +254,7 @@ LMS.createClassDayRecording = function (ctx) {
       (checked.grades || []).forEach(function (g) { grades[g.student_id] = g.assignment_completion; });
     }
     if (Array.isArray(p.homework_items)) {
-      ctx.saveSessionHomework({ lesson_date: date, class_id: classId, items: p.homework_items });
+      ctx.saveSessionHomework({ lesson_date: date, class_id: classId, items: classItems });
     }
     students.forEach(function (s) {
       if (!Array.isArray(s.personal_homework) && s.homework_replace_class === undefined) return;
@@ -272,7 +264,7 @@ LMS.createClassDayRecording = function (ctx) {
         student_id: s.student_id,
         homework_replace_class: s.homework_replace_class
       };
-      if (Array.isArray(s.personal_homework)) hwPayload.items = s.personal_homework;
+      if (Array.isArray(s.personal_homework)) hwPayload.items = personalByStudent[LMS.toStr(s.student_id)];
       ctx.saveStudentHomeworkItems(hwPayload);
     });
     ctx.saveClassSession(sessionInput);

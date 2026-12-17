@@ -51,9 +51,10 @@ function LastHint({ date, text, canCopy, onCopy, label }) {
 
 /**
  * 진도 of the class record. onChange takes the changed progress fields of the session form.
- * children: today's plan, shown between the label and the boxes.
+ * children: today's plan, shown between the label and the boxes. renderHomework(book): what goes under a
+ * textbook's box; with one box for all it is not called, and the caller shows homework below instead.
  */
-export default function ClassProgressField({ ses, books, lastProgress, onChange, children }) {
+export default function ClassProgressField({ ses, books, lastProgress, onChange, renderHomework, children }) {
   const setBook = (id, text) => onChange({ book_texts: { ...ses.book_texts, [id]: text } });
   const toOne = () => onChange({ by_book: false, progress: progressText(ses, books) });
   const toBooks = () => {
@@ -70,7 +71,7 @@ export default function ClassProgressField({ ses, books, lastProgress, onChange,
         {lastProgress ? (
           <LastHint date={lastProgress.date} text={lastProgress.progress} canCopy={!ses.progress} onCopy={() => onChange({ progress: lastProgress.progress })} />
         ) : null}
-        {books.length > 1 ? <span><button type="button" className="link-btn" onClick={toBooks}>교재별로 나눠 적기</button></span> : null}
+        {books.length > 1 ? <span><button type="button" className="link-btn" onClick={toBooks}>진도를 교재별로 나눠 적기</button></span> : null}
       </div>
     );
   }
@@ -87,10 +88,11 @@ export default function ClassProgressField({ ses, books, lastProgress, onChange,
             <LastHint date={b.last.date} text={b.last.text} canCopy={!ses.book_texts[b.book_id]} label={`${b.name} 지난 진도 그대로 가져오기`}
               onCopy={() => setBook(b.book_id, b.last.text)} />
           ) : null}
+          {renderHomework(b)}
         </div>
       ))}
       {lastProgress && !lastProgress.by_book ? <LastHint date={lastProgress.date} text={lastProgress.progress} /> : null}
-      <span><button type="button" className="link-btn" onClick={toOne}>한 칸에 적기</button></span>
+      <span><button type="button" className="link-btn" onClick={toOne}>진도를 한 칸에 적기</button></span>
     </div>
   );
 }

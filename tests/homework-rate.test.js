@@ -31,10 +31,10 @@ const logRow = (api, classId, date) => api.getClassHomeworkLog(classId, MONTH).r
 
 describe('숙제 통계 (LMS.homeworkStats)', () => {
   it('returns 숙제 완료율, 숙제 평균 점수, and tone on each cell', () => {
-    assert.deepEqual(LMS.homeworkStats([{ status: 'A' }, { status: 'F' }, { status: 'A' }]), {
+    assert.deepEqual(LMS.homeworkStats([{ status: 'A' }, { status: 'C' }, { status: 'A' }]), {
       cells: [
         { status: 'A', tone: 'ok' },
-        { status: 'F', tone: 'danger' },
+        { status: 'C', tone: 'danger' },
         { status: 'A', tone: 'ok' }
       ],
       done: 2,
@@ -42,17 +42,16 @@ describe('숙제 통계 (LMS.homeworkStats)', () => {
       rate: 67,
       average: 83
     });
-    assert.deepEqual(LMS.homeworkStats([{ status: 'A' }, { status: 'B' }, { status: 'C' }, { status: 'D' }]), {
+    assert.deepEqual(LMS.homeworkStats([{ status: 'A' }, { status: 'B' }, { status: 'C' }]), {
       cells: [
         { status: 'A', tone: 'ok' },
         { status: 'B', tone: 'warn' },
-        { status: 'C', tone: 'warn' },
-        { status: 'D', tone: 'warn' }
+        { status: 'C', tone: 'danger' }
       ],
       done: 1,
-      checked: 4,
-      rate: 25,
-      average: 84
+      checked: 3,
+      rate: 33,
+      average: 75
     });
     assert.deepEqual(LMS.homeworkStats([{ status: '완료' }, { status: '미완료' }, { status: '' }]), {
       cells: [
@@ -69,25 +68,25 @@ describe('숙제 통계 (LMS.homeworkStats)', () => {
     assert.deepEqual(LMS.homeworkStats(undefined), { cells: [], done: 0, checked: 0, rate: null, average: null });
   });
 
-  it('differs 숙제 완료율 from 숙제 평균 점수 when students got B–D', () => {
+  it('differs 숙제 완료율 from 숙제 평균 점수 when students got B and C', () => {
     const stats = LMS.homeworkStats([{ status: 'B' }, { status: 'B' }, { status: 'C' }]);
     assert.equal(stats.rate, 0);
-    assert.equal(stats.average, 86);
+    assert.equal(stats.average, 67);
   });
 });
 
 describe('숙제 grade tone (LMS.homeworkGradeTone)', () => {
-  it('maps A→ok, B–D→warn, E·F→danger, empty→muted', () => {
+  it('maps A→ok, B→warn, C→danger, empty→muted', () => {
     assert.deepEqual(
-      ['A', 'B', 'C', 'D', 'E', 'F', '', '미확인', '완료', '미완료'].map(LMS.homeworkGradeTone),
-      ['ok', 'warn', 'warn', 'warn', 'danger', 'danger', 'muted', 'muted', 'ok', 'danger']
+      ['A', 'B', 'C', '', '미확인', '완료', '미완료'].map(LMS.homeworkGradeTone),
+      ['ok', 'warn', 'danger', 'muted', 'muted', 'ok', 'danger']
     );
   });
 });
 
 describe('LMS.homeworkRate', () => {
   it('is the share of graded items that are A, and null when nothing was checked', () => {
-    assert.deepEqual(LMS.homeworkRate([{ status: 'A' }, { status: 'F' }, { status: 'A' }]), { done: 2, checked: 3, rate: 67 });
+    assert.deepEqual(LMS.homeworkRate([{ status: 'A' }, { status: 'C' }, { status: 'A' }]), { done: 2, checked: 3, rate: 67 });
     assert.deepEqual(LMS.homeworkRate([{ status: '완료' }, { status: '미완료' }, { status: '' }]), { done: 1, checked: 2, rate: 50 });
     assert.deepEqual(LMS.homeworkRate([]), { done: 0, checked: 0, rate: null });
   });
@@ -95,15 +94,15 @@ describe('LMS.homeworkRate', () => {
 
 describe('숙제 평균 점수 (LMS.homeworkAverage)', () => {
   it('averages item points over graded items, and is null when nothing was checked', () => {
-    assert.equal(LMS.homeworkAverage([{ status: 'A' }, { status: 'F' }, { status: 'A' }]), 83);
-    assert.equal(LMS.homeworkAverage([{ status: 'E' }, { status: '' }]), 59);
+    assert.equal(LMS.homeworkAverage([{ status: 'A' }, { status: 'C' }, { status: 'A' }]), 83);
+    assert.equal(LMS.homeworkAverage([{ status: 'B' }, { status: '' }]), 75);
     assert.equal(LMS.homeworkAverage([]), null);
   });
 });
 
 describe('숙제 완료 (LMS.isHomeworkDone)', () => {
-  it('counts only A as done; B, C, D, E, F, ungraded and unknown values are not done', () => {
-    assert.deepEqual(['A', 'B', 'C', 'D', 'E', 'F'].map(LMS.isHomeworkDone), [true, false, false, false, false, false]);
+  it('counts only A as done; B, C, ungraded and unknown values are not done', () => {
+    assert.deepEqual(['A', 'B', 'C'].map(LMS.isHomeworkDone), [true, false, false]);
     assert.equal(LMS.isHomeworkDone('완료'), true);
     assert.equal(LMS.isHomeworkDone('미완료'), false);
     ['', '미확인', undefined, 'X'].forEach((v) => assert.equal(LMS.isHomeworkDone(v), false));
@@ -113,7 +112,7 @@ describe('숙제 완료 (LMS.isHomeworkDone)', () => {
     const api = service('2026-09-28');
     const a = api.createClass({ class_name: 'A반', weekday: '월/수', start_time: '18:00', end_time: '20:00' });
     const s = api.createStudent({ name: '경계', class_id: a.class_id, enrollment_date: '2026-03-01' });
-    giveHomework(api, a.class_id, '2026-09-21', ['a', 'b', 'd', 'none'], [[s, 0, 'A'], [s, 1, 'B'], [s, 2, 'D']]);
+    giveHomework(api, a.class_id, '2026-09-21', ['a', 'b', 'd', 'none'], [[s, 0, 'A'], [s, 1, 'B'], [s, 2, 'C']]);
     const cell = logRow(api, a.class_id, '2026-09-21').cells[s.student_id];
     assert.equal(cell.done, 1);
     assert.equal(cell.checked, 3);
@@ -155,10 +154,10 @@ describe('숙제 완료율 across screens', () => {
     const mover = api.createStudent({ name: '이동', class_id: a.class_id, enrollment_date: '2026-03-01' });
     api.moveStudent({ student_id: mover.student_id, class_id: b.class_id, start_date: '2026-09-15' });
     giveHomework(api, a.class_id, '2026-09-02', ['p1'], [[stay, 0, 'A'], [mover, 0, 'A']]);
-    giveHomework(api, a.class_id, '2026-09-09', ['p2'], [[stay, 0, 'F'], [mover, 0, 'A']]);
+    giveHomework(api, a.class_id, '2026-09-09', ['p2'], [[stay, 0, 'C'], [mover, 0, 'A']]);
     // A stray check for a student who had already left A must not count anywhere.
     giveHomework(api, a.class_id, '2026-09-21', ['p3'], [[stay, 0, 'A'], [mover, 0, 'A']]);
-    giveHomework(api, b.class_id, '2026-09-22', ['q1'], [[mover, 0, 'F']]);
+    giveHomework(api, b.class_id, '2026-09-22', ['q1'], [[mover, 0, 'C']]);
     return { api, a, b, stay, mover };
   }
 
@@ -240,8 +239,8 @@ describe('AI plan input homework_rate', () => {
     const [hong, kim, lee] = ['홍', '김', '이'].map((name) => api.createStudent({ name, grade: '중2', class_id: cls.class_id, enrollment_date: '2026-03-01' }));
     const other = api.createClass({ class_name: '다른반', weekday: '화/목', start_time: '18:00', end_time: '20:00' });
     api.moveStudent({ student_id: lee.student_id, class_id: other.class_id, start_date: '2026-09-08' });
-    giveHomework(api, cls.class_id, '2026-09-07', ['p1', 'p2'], [[hong, 0, 'A'], [lee, 0, 'F'], [lee, 1, 'F']]);
-    giveHomework(api, cls.class_id, '2026-09-09', ['p3'], [[hong, 0, 'F'], [lee, 0, 'A']]);
+    giveHomework(api, cls.class_id, '2026-09-07', ['p1', 'p2'], [[hong, 0, 'A'], [lee, 0, 'C'], [lee, 1, 'C']]);
+    giveHomework(api, cls.class_id, '2026-09-09', ['p3'], [[hong, 0, 'C'], [lee, 0, 'A']]);
 
     const context = api.getClassPlanContext(cls.class_id, '2026-09');
     const input = context.input;

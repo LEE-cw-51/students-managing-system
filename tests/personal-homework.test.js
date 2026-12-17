@@ -86,7 +86,7 @@ describe('per-student homework items', () => {
       check_date: checkDate,
       checks: [
         { student_id: t.a.student_id, item_id: classItem.item_id, status: 'A' },
-        { student_id: t.a.student_id, item_id: personal.item_id, status: 'F' },
+        { student_id: t.a.student_id, item_id: personal.item_id, status: 'C' },
         { student_id: t.b.student_id, item_id: classItem.item_id, status: 'A' }
       ]
     });
@@ -94,7 +94,7 @@ describe('per-student homework items', () => {
     const gradeB = checked.grades.find((g) => g.student_id === t.b.student_id);
     assert.equal(gradeA.total, 2);
     assert.equal(gradeA.done, 1);
-    assert.equal(gradeA.assignment_completion, 'C');
+    assert.equal(gradeA.assignment_completion, 'B');
     assert.equal(gradeB.total, 1);
     assert.equal(gradeB.done, 1);
     assert.equal(gradeB.assignment_completion, 'A');
@@ -241,17 +241,52 @@ describe('schema version', () => {
     assert.equal(api.ensureSchema(), true);
     assert.equal(api.ensureSchema(), false);
     const Core = require('../src/00_Core.js');
-    assert.equal(Core.SCHEMA_VERSION, 9);
+    assert.equal(Core.SCHEMA_VERSION, 10);
     assert.equal(store.readTable('_Meta').find((m) => m.prefix === Core.SCHEMA_META_KEY).next_seq, Core.SCHEMA_VERSION);
   });
 
-  it('still runs the v7 step on v6 data: 완료 and 미완료 checks become A and F', () => {
+  it('still runs the v7 step on v6 data: 완료 and 미완료 checks end up as A and C', () => {
     const store = createMemoryStore({ today: TODAY, now: TODAY + 'T09:00:00' });
     store.writeTable('Classes', [{ class_id: 'CLS_1', class_name: 'A반', status: '운영' }]);
     store.writeTable('HomeworkChecks', [{ check_id: 'HWC_1', status: '완료' }, { check_id: 'HWC_2', status: '미완료' }]);
     store.writeTable('_Meta', [{ prefix: 'SCHEMA', next_seq: 6 }]);
     assert.equal(LMS.createService(store).ensureSchema(), true);
-    assert.deepEqual(store.readTable('HomeworkChecks').map((c) => c.status), ['A', 'F']);
+    assert.deepEqual(store.readTable('HomeworkChecks').map((c) => c.status), ['A', 'C']);
+  });
+
+  it('v10 turns A–F into A–C once, keeps the old letter, and leaves texts the teacher wrote', () => {
+    const store = createMemoryStore({ today: TODAY, now: TODAY + 'T09:00:00' });
+    const letters = ['A', 'B', 'C', 'D', 'E', 'F', ''];
+    store.writeTable('Classes', [{ class_id: 'CLS_1', class_name: 'A반', status: '운영' }]);
+    store.writeTable('HomeworkChecks', letters.map((status, i) => ({ check_id: 'HWC_' + i, status })));
+    store.writeTable('Lessons', letters.map((g, i) => ({ lesson_id: 'LES_' + i, lesson_date: '2026-12-01', assignment_completion: g })));
+    store.writeTable('Settings', [
+      { key: 'assignment_A', value: '100~90%' }, { key: 'assignment_B', value: '89~80%' }, { key: 'assignment_C', value: '조금 부족' }, { key: 'assignment_F', value: '50% 이하' }
+    ]);
+    store.writeTable('_Meta', [{ prefix: 'SCHEMA', next_seq: 9 }]);
+    assert.equal(LMS.createService(store).ensureSchema(), true);
+    const read = () => ({
+      checks: store.readTable('HomeworkChecks').map((c) => [c.status, c.status_before_v10 || '']),
+      lessons: store.readTable('Lessons').map((l) => [l.assignment_completion, l.assignment_before_v10 || ''])
+    });
+    const expected = [['A', ''], ['B', ''], ['B', 'C'], ['B', 'D'], ['C', 'E'], ['C', 'F'], ['', '']];
+    assert.deepEqual(read(), { checks: expected, lessons: expected });
+    assert.deepEqual(store.readTable('Settings').map((r) => [r.key, r.value]), [['assignment_A', '잘함'], ['assignment_B', '보통'], ['assignment_C', '조금 부족']]);
+    assert.equal(LMS.createService(store).ensureSchema(), false);
+    assert.deepEqual(read(), { checks: expected, lessons: expected });
+  });
+
+  it('v10 works lesson grades out again from their checks, as C had two meanings; hand-picked ones follow the letter', () => {
+    const store = createMemoryStore({ today: TODAY, now: TODAY + 'T09:00:00' });
+    store.writeTable('Classes', [{ class_id: 'CLS_1', class_name: 'A반', status: '운영', weekday: '화' }]);
+    store.writeTable('HomeworkItems', [0, 1].map((i) => ({ item_id: 'HWI_' + i, lesson_date: '2026-10-20', class_id: 'CLS_1', title: 'p' + i, sort_order: i, student_id: '' })));
+    // [checks, stored lesson grade, grade after v10]
+    const cases = [['FF', 'C', 'C'], ['AF', 'C', 'B'], ['AB', 'A', 'B'], ['CC', 'C', 'B'], ['FF', 'D', 'B'], ['', 'C', 'C'], ['', 'B', 'B']];
+    store.writeTable('HomeworkChecks', cases.flatMap(([letters], s) => [...letters].map((status, i) => ({ check_id: 'HWC_' + s + i, item_id: 'HWI_' + i, student_id: 'STU_' + s, status }))));
+    store.writeTable('Lessons', cases.map(([, grade], s) => ({ lesson_id: 'LES_' + s, lesson_date: '2026-10-27', class_id: 'CLS_1', student_id: 'STU_' + s, assignment_completion: grade })));
+    store.writeTable('_Meta', [{ prefix: 'SCHEMA', next_seq: 9 }]);
+    LMS.createService(store).ensureSchema();
+    assert.deepEqual(store.readTable('Lessons').map((l) => l.assignment_completion), cases.map((c) => c[2]));
   });
 
   it('refuses data older than v6 instead of stamping it as current', () => {

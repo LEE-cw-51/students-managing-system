@@ -302,8 +302,35 @@ LMS.createSessionSync = function (ctx) {
     if (changed) saveTable('Lessons', lessons);
   }
 
+  /**
+   * Textbooks of the class got new names ({ book_id: name }): its records and the lesson copies show
+   * them. before is recordedProgress taken before the rename; a current_progress the teacher typed stays.
+   */
+  function renameBooks(classId, names, before) {
+    var rename = function (row) {
+      var list = LMS.bookProgressList(row.book_progress);
+      if (LMS.toStr(row.class_id) !== LMS.toStr(classId) ||
+          !list.some(function (p) { return names[p.book_id] && names[p.book_id] !== p.name; })) return row;
+      var next = list.map(function (p) { return Object.assign({}, p, { name: names[p.book_id] || p.name }); });
+      return Object.assign({}, row, { book_progress: next, progress: LMS.bookProgressText(next), updated_at: ctx.now() });
+    };
+    ['ClassSessions', 'Lessons'].forEach(function (name) {
+      var rows = table(name);
+      var next = rows.map(rename);
+      if (next.some(function (row, i) { return row !== rows[i]; })) saveTable(name, next);
+    });
+    var after = recordedProgress(classId);
+    if (after === before) return;
+    saveTable('Classes', table('Classes').map(function (c) {
+      return LMS.toStr(c.class_id) === LMS.toStr(classId) && LMS.toStr(c.current_progress) === before
+        ? Object.assign({}, c, { current_progress: after }) : c;
+    }));
+  }
+
   return {
     find: find,
+    recordedProgress: recordedProgress,
+    renameBooks: renameBooks,
     homeworkItems: homeworkItems,
     classHomeworkItems: classHomeworkItems,
     effectiveHomeworkText: effectiveHomeworkText,

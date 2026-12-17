@@ -9,6 +9,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import Badges from '@/components/domain/Badges';
 import ClassProgressField, { initialProgress, progressPayload, progressText } from './ClassProgressField';
+import { HomeworkGroup, HomeworkSection, PersonalHomework, homeworkLines, homeworkPayload } from './HomeworkFields';
 import DailyReportsModal from './DailyReportsModal';
 import CancelDayDialog from '@/components/domain/class/CancelDayDialog';
 import { api, useApi } from '@/lib/client-api';
@@ -86,7 +87,7 @@ function initialForm(d) {
       const any = items.some((it) => stored[it.item_id]);
       return [s.student_id, Object.fromEntries(items.map((it) => [it.item_id, any ? (stored[it.item_id] || '') : 'A']))];
     })) : {},
-    homework: ((d.today_homework && d.today_homework.items) || []).map((it) => ({ item_id: it.item_id || '', title: it.title })),
+    homework: homeworkLines(d.today_homework && d.today_homework.items),
     plan_done: d.daily_plan ? d.daily_plan.done_status || '' : '',
     students: Object.fromEntries(d.students.map((s) => {
       const l = s.lesson || {};
@@ -99,10 +100,7 @@ function initialForm(d) {
         special_note: l.special_note || '',
         student_notice: l.student_notice || '',
         homework_replace_class: !!(todayReplace[s.student_id] || l.homework_replace_class === 'Y'),
-        personal_homework: (todayPersonal[s.student_id] || []).map((it) => ({
-          item_id: it.item_id || '',
-          title: it.title || ''
-        })),
+        personal_homework: homeworkLines(todayPersonal[s.student_id]),
         progress_own: l.progress_own === 'Y',
         own_progress: l.progress_own === 'Y' ? l.progress || '' : '',
         test_own: l.test_own === 'Y',
@@ -190,7 +188,6 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   const [cancelling, setCancelling] = useState(false);
   const [commonOpen, setCommonOpen] = useState(() => !data.recorded_count);
   const [priorOpen, setPriorOpen] = useState(true);
-  const [homeworkOpen, setHomeworkOpen] = useState(false);
   const dirty = JSON.stringify(form) !== baseline;
   useUnsavedGuard(dirty, confirm);
 
@@ -259,20 +256,24 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
 
   const homework = form.homework;
   const setHomework = (list) => setForm((f) => ({ ...f, homework: list }));
+  const homeworkBooks = data.homework_books || [];
   const planHomework = data.daily_plan && data.daily_plan.homework ? data.daily_plan.homework : '';
+  // The plan has one homework text: it belongs to a textbook only when the plan covers just that one.
+  const planBooks = progressBooks.filter((b) => b.plan);
+  const planBookId = planBooks.length === 1 ? planBooks[0].book_id : '';
 
   // 개별 공지 · 개인 숙제 are rarely used: folded per student unless opened or already filled.
   const [extraOpen, setExtraOpen] = useState({});
   const presentCount = data.students.filter((s) => form.students[s.student_id].attendance !== '결석').length;
   const ses = form.session;
+  const homeworkCount = homeworkPayload(homework, homeworkBooks).length;
   const commonSummary = [
     classProgress ? `진도: ${classProgress.replace(/\s+/g, ' ')}` : '진도 미입력',
     ses.test_on ? `테스트 봄${String(ses.test_max_score).trim() ? `(만점 ${ses.test_max_score})` : ''}` : '테스트 없음',
+    homeworkCount ? `숙제 ${homeworkCount}개` : planHomework ? '숙제 없음(강의 계획에 있음)' : '숙제 없음',
     ses.class_notice.trim() ? '공지 있음' : '',
     ses.memo.trim() ? '메모 있음' : ''
   ].filter(Boolean).join(' · ');
-  const homeworkTitles = homework.map((h) => h.title.trim()).filter(Boolean);
-  const homeworkSummary = homeworkTitles.length ? `${homeworkTitles.length}개: ${homeworkTitles.join(', ')}` : planHomework ? '없음 · 강의 계획 숙제 있음' : '없음';
 
   const restore = async () => {
     if (!(await discardOk())) return;
@@ -366,7 +367,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
             status: (form.checks[st.student_id] || {})[it.item_id] || ''
           })))
         } : null,
-        homework_items: homework.filter((h) => h.title.trim()).map((h) => ({ item_id: h.item_id, title: h.title.trim() })),
+        homework_items: homeworkPayload(homework, homeworkBooks),
         ...(data.daily_plan ? { plan_done_status: form.plan_done } : {}),
         students: data.students.map((st) => {
           const v = form.students[st.student_id];
@@ -389,10 +390,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
             special_note: v.special_note,
             student_notice: v.student_notice,
             homework_replace_class: v.homework_replace_class ? 'Y' : '',
-            personal_homework: (v.personal_homework || []).filter((h) => h.title.trim()).map((h) => ({
-              item_id: h.item_id,
-              title: h.title.trim()
-            }))
+            personal_homework: homeworkPayload(v.personal_homework, homeworkBooks)
           };
         })
       });
@@ -455,7 +453,9 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         ) : null}
         {commonOpen ? <div className="form-grid" id="rec-common">
           <ClassProgressField ses={form.session} books={progressBooks} lastProgress={data.last_progress}
-            onChange={(patch) => setForm((f) => ({ ...f, session: { ...f.session, ...patch } }))}>
+            onChange={(patch) => setForm((f) => ({ ...f, session: { ...f.session, ...patch } }))}
+            renderHomework={(b) => (homeworkBooks.some((x) => x.book_id === b.book_id)
+              ? <HomeworkGroup book={b} label={`${b.name} 숙제`} lines={homework} prior={prior} onChange={setHomework} /> : null)}>
             {data.daily_plan ? (
               <div className="plan-check">
                 <span>계획: <strong>{data.daily_plan.title || data.daily_plan.content}</strong></span>
@@ -464,6 +464,8 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
               </div>
             ) : null}
           </ClassProgressField>
+          <HomeworkSection books={homeworkBooks} shownIds={ses.by_book ? progressBooks.map((b) => b.book_id) : []} lines={homework} prior={prior}
+            planHomework={planHomework} planBookId={planBookId} onChange={setHomework} />
           <div className="field span-all">
             <label htmlFor="rec-content">수업 내용 (선택)</label>
             <textarea id="rec-content" rows={2} value={form.session.content} onChange={(e) => setSession('content', e.target.value)} />
@@ -592,32 +594,13 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                       <button
                         type="button"
                         className="btn secondary sm"
-                        onClick={() => setPersonalHomework(st.student_id, [...(v.personal_homework || []), { item_id: '', title: '' }])}
+                        onClick={() => setPersonalHomework(st.student_id, [...(v.personal_homework || []), { item_id: '', book_id: '', text: '' }])}
                       >
                         + 추가
                       </button>
                     </div>
                     {(v.personal_homework || []).length ? (
-                      <div className="stack-sm">
-                        {(v.personal_homework || []).map((h, i) => (
-                          <div key={i} className="cluster" style={{ flexWrap: 'nowrap' }}>
-                            <input
-                              value={h.title}
-                              aria-label={`${st.name} 개인 숙제 ${i + 1}`}
-                              placeholder="예: 보충 워크북 3쪽"
-                              onChange={(e) => setPersonalHomework(st.student_id, v.personal_homework.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))}
-                            />
-                            <button
-                              type="button"
-                              className="btn ghost sm"
-                              aria-label={`${st.name} 개인 숙제 ${i + 1} 삭제`}
-                              onClick={() => setPersonalHomework(st.student_id, v.personal_homework.filter((_, j) => j !== i))}
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                      <PersonalHomework name={st.name} books={homeworkBooks} lines={v.personal_homework} onChange={(list) => setPersonalHomework(st.student_id, list)} />
                     ) : <span className="muted">반 공통 숙제만 냅니다.</span>}
                   </div> : null}
                 </div>
@@ -642,7 +625,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         </div>
         {hasPriorHomework ? (priorOpen ? (
           <div id="rec-prior">
-            {!prior.has_checks ? <p className="hint" style={{ marginTop: 0 }}>아직 확인 전이라 모두 A로 채워 두었습니다. 항목마다 A–F를 고르면 평균으로 계산한 과제 등급이 학생별 기록의 과제 칸에 표시됩니다.</p> : null}
+            {!prior.has_checks ? <p className="hint" style={{ marginTop: 0 }}>아직 확인 전이라 모두 A로 채워 두었습니다. 항목마다 A(잘함)·B(보통)·C(미흡)를 고르면 평균으로 계산한 과제 등급이 학생별 기록의 과제 칸에 표시됩니다.</p> : null}
             <div className="table-wrap">
               <table className="data-table check-table stack-mobile">
                 <thead>
@@ -698,29 +681,6 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
             </div>
           </div>
         ) : null) : <p className="muted" style={{ margin: 0 }}>{prior && prior.assigned_date ? `${shortDate(prior.assigned_date)} 수업에 낸 숙제가 없습니다.` : '이전 수업이 없습니다.'} 과제 등급은 위 학생별 기록에서 직접 고르세요.</p>}
-      </section>
-
-      <section className="card">
-        <div className="card-head fold-head">
-          <div className="fold-title">
-            <h2>오늘 낼 숙제</h2>
-            {!homeworkOpen ? <span className="fold-summary">{homeworkSummary}</span> : null}
-          </div>
-          <button type="button" className="btn secondary sm" aria-expanded={homeworkOpen} aria-controls="rec-homework" onClick={() => setHomeworkOpen((o) => !o)}>{homeworkOpen ? '접기 ▴' : '펼치기 ▾'}</button>
-        </div>
-        {homeworkOpen ? (
-          <div className="stack-sm" id="rec-homework">
-            {planHomework && !homework.length ? <div><button type="button" className="link-btn" onClick={() => setHomework(planHomework.split(/\n+/).filter(Boolean).map((t) => ({ item_id: '', title: t.trim() })))}>강의 계획 숙제 불러오기</button></div> : null}
-            {homework.map((h, i) => (
-              <div key={i} className="cluster" style={{ flexWrap: 'nowrap' }}>
-                <span className="muted" style={{ width: 20 }}>{i + 1}</span>
-                <input value={h.title} aria-label={`숙제 ${i + 1}`} onChange={(e) => setHomework(homework.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} placeholder="예: 교재 80~83쪽" />
-                <button type="button" className="btn ghost sm" aria-label={`숙제 ${i + 1} 삭제`} onClick={() => setHomework(homework.filter((_, j) => j !== i))}>✕</button>
-              </div>
-            ))}
-            <div><button type="button" className="btn secondary sm" onClick={() => setHomework([...homework, { item_id: '', title: '' }])}>+ 숙제 추가</button></div>
-          </div>
-        ) : null}
       </section>
 
       <div className="save-bar">
