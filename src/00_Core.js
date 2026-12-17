@@ -30,7 +30,8 @@ LMS.PREFIX = {
 LMS.TABLES = {
   Students: [
     'student_id', 'name', 'grade', 'school', 'student_phone', 'parent_phone',
-    'enrollment_date', 'status', 'memo', 'created_at', 'updated_at'
+    'enrollment_date', 'status', 'memo', 'created_at', 'updated_at',
+    'textbooks', 'curriculum', 'class_books_too'
   ],
   Classes: [
     'class_id', 'school_year', 'semester', 'grade', 'class_name', 'teacher',
@@ -49,7 +50,7 @@ LMS.TABLES = {
     'assignment_completion', 'concentration', 'progress', 'homework',
     'special_note', 'student_notice', 'homework_replace_class', 'test_scope',
     'created_at', 'updated_at', 'progress_own', 'test_title', 'test_own', 'book_progress',
-    'assignment_before_v10'
+    'assignment_before_v10', 'own_book_progress'
   ],
   ClassSessionNotices: [
     'id', 'lesson_date', 'class_id', 'class_notice', 'created_at', 'updated_at'
@@ -1306,6 +1307,20 @@ LMS.bookProgressText = function (list) {
 };
 
 /** Progress over time, repeats skipped. Each textbook has its own line of progress; one-text rows share one. */
+/**
+ * The one-text class progress inside a student lesson's progress: all of it without own books, none
+ * when the own books replace the class progress, else the text before the own books were added.
+ */
+LMS.classPartOfProgress = function (row, own) {
+  var text = LMS.toStr(row && row.progress);
+  if (!own || !own.length) return text;
+  if (LMS.toStr(row.progress_own) === 'Y') return '';
+  var ownText = LMS.bookProgressText(own);
+  if (text === ownText) return '';
+  var tail = ' · ' + ownText;
+  return text.slice(-tail.length) === tail ? text.slice(0, -tail.length) : text;
+};
+
 LMS.uniqProgress = function (lessons) {
   var ordered = (lessons || []).slice().sort(function (a, b) {
     return LMS.toStr(a.lesson_date).localeCompare(LMS.toStr(b.lesson_date));
@@ -1323,9 +1338,14 @@ LMS.uniqProgress = function (lessons) {
     if (group.items[group.items.length - 1] !== p) group.items.push(p);
   };
   ordered.forEach(function (row) {
-    var books = LMS.bookProgressList(row.book_progress);
-    if (!books.length) add('', '', row.progress);
+    // A student's own books (개별 교재) keep their own lines next to the class progress.
+    var own = LMS.bookProgressList(row.own_book_progress);
+    var books = LMS.bookProgressList(row.book_progress).filter(function (b) {
+      return !own.some(function (o) { return o.book_id === b.book_id; });
+    });
+    if (!books.length) add('', '', LMS.classPartOfProgress(row, own));
     books.forEach(function (b) { add(b.book_id, b.name, b.text); });
+    own.forEach(function (b) { add(b.book_id, b.name, b.text); });
   });
   return groups.map(function (g) {
     return (g.book_id ? g.name + ': ' : '') + g.items.join(' → ');
@@ -2026,7 +2046,7 @@ LMS.validateLessonInput = function (data) {
   // Only a tested row can carry its own paper; title / max / difficulty then belong to the student.
   var testOwn = LMS.toStr(data.test_own).toUpperCase() === 'Y' && testStatus === '실시' ? 'Y' : '';
 
-  return {
+  var out = {
     lesson_id: LMS.toStr(data.lesson_id),
     lesson_date: LMS.toStr(data.lesson_date),
     student_id: LMS.toStr(data.student_id),
@@ -2047,6 +2067,9 @@ LMS.validateLessonInput = function (data) {
     student_notice: LMS.toStr(data.student_notice),
     homework_replace_class: LMS.normalizeHomeworkReplaceClass(data.homework_replace_class)
   };
+  // The own books' progress is settled by the lessons module (LMS.resolveOwnBookProgress).
+  if (data.own_book_progress !== undefined) out.own_book_progress = LMS.bookProgressList(data.own_book_progress);
+  return out;
 };
 
 /**

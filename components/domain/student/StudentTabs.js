@@ -13,6 +13,7 @@ import { addDays, dateRange, formatDate, percent, points as pointsLabel, relativ
 import RangePicker, { RANGES } from '@/components/ui/RangePicker';
 import Field from '@/components/ui/Field';
 import ClassChangeDialog, { openRegularClasses } from './ClassChangeDialog';
+import StudentTextbooksCard from './StudentTextbooks';
 import { CopyButton, QuickCounsel } from './CounselingTab';
 
 /** Add a regular class to the student (추가 수강, or the first class for a 미배정 student). */
@@ -312,7 +313,10 @@ export function OverviewTab({ data, onChanged }) {
         </section>
       </div>
       <div className="cols-2">
-        <ClassCard data={data} onChanged={onChanged} />
+        <div className="stack">
+          <ClassCard data={data} onChanged={onChanged} />
+          <StudentTextbooksCard data={data} onChanged={onChanged} />
+        </div>
         <section className="card">
           <h2>기본 정보</h2>
           <dl className="dl">

@@ -579,7 +579,8 @@ function MemberRows({ rows, selectable, selected, onToggle, onChange, examMode, 
           </td>
         ) : null}
         <td className="primary"><Link href={`/students/${r.student_id}`}>{r.name}</Link>
-          {r.other_classes && r.other_classes.length ? <div className="muted">함께 다니는 반: {r.other_classes.join(', ')}</div> : null}</td>
+          {r.other_classes && r.other_classes.length ? <div className="muted">함께 다니는 반: {r.other_classes.join(', ')}</div> : null}
+          {r.own_textbooks && r.own_textbooks.length ? <div className="muted"><span className="tag">개별 교재</span> {r.own_textbooks.join(', ')}</div> : null}</td>
         <td data-label="학교 · 학년">{[r.school, r.grade].filter(Boolean).join(' · ') || '-'}</td>
         {examMode ? null : <td data-label="학부모">{r.parent_phone || '-'}</td>}
         {examMode ? (

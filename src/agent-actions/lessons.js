@@ -6,6 +6,7 @@ var LMS = (typeof LMS !== 'undefined') ? LMS : {};
 if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
   LMS = require('../00_Core.js');
   require('../26_Textbooks.js');
+  require('../28_StudentTextbooks.js');
 }
 
 var STUDENT_ID = LMS.AGENT_PARAM.studentId;
@@ -318,6 +319,73 @@ var actions = {
       var ok = !!row && LES_STUDENT_FIELDS_.every(function (k) { return args[k] === undefined || lesSame_(row[k], args[k]); }) &&
         lesClassFieldsOk_(svc, row, args);
       return { ok: ok, after: row ? lesSummary_(row) : '' };
+    }
+  },
+
+  save_own_book_progress: {
+    label: '개별 교재 진도',
+    progress: '개별 교재 진도 준비 중',
+    description: '개별 진도를 나가는 학생의 그날 수업 기록에 개별 교재별 진도를 적습니다. 바꿀 교재만 넣으면 다른 개별 교재의 진도는 그대로 두고, 빈 글이면 그 교재의 진도를 지웁니다. ' +
+      '학생 설정에 따라 반 진도 대신 기록되거나(기본) 반 진도와 함께 기록됩니다. book_id는 get_student_profile의 textbooks, lesson_id는 get_student_lessons로 찾습니다. 그날 수업 기록이 없으면 먼저 save_lesson으로 만듭니다.',
+    surfaces: ['assistant', 'mcp'],
+    limits: { own_book_progress: '권' },
+    parameters: {
+      type: 'object',
+      properties: {
+        lesson_id: { type: 'string', description: '수업 기록 ID (예: LES-0012)' },
+        own_book_progress: {
+          type: 'array',
+          maxItems: 30,
+          description: '개별 교재별 진도',
+          items: {
+            type: 'object',
+            properties: {
+              book_id: { type: 'string', description: '개별 교재 ID' },
+              text: { type: 'string', description: '이 교재의 진도 (빈 값이면 지움)' }
+            },
+            required: ['book_id', 'text']
+          }
+        }
+      },
+      required: ['lesson_id', 'own_book_progress']
+    },
+    preview: function (svc, args) {
+      args = args || {};
+      var row = LMS.findById(svc.table('Lessons'), 'lesson_id', lesStr_(args.lesson_id));
+      if (!row) throw new Error('수업 기록(' + (lesStr_(args.lesson_id) || '없음') + ')을 찾을 수 없습니다. get_student_lessons로 lesson_id를 확인해 주세요.');
+      var student = lesStudent_(svc, row.student_id);
+      if (!Array.isArray(args.own_book_progress) || !args.own_book_progress.length) throw new Error('own_book_progress에 개별 교재를 하나 이상 넣어 주세요.');
+      var sent = args.own_book_progress.map(function (p) { return { book_id: lesStr_(p && p.book_id), text: lesStr_(p && p.text) }; });
+      var stored = LMS.bookProgressList(row.own_book_progress);
+      // Checked as the save checks it; the merge is done again on approval with the newest stored list.
+      var next = LMS.resolveOwnBookProgress(lesMergeBooks_(sent, stored).concat(sent.filter(function (p) { return !p.text; })), student, row.class_id, row);
+      if (lesBookKey_(next) === lesBookKey_(stored)) throw new Error('바뀌는 내용이 없습니다.');
+      var name = lesStr_(student.name);
+      var cname = LMS.agentClassName(svc.table, row.class_id);
+      var shown = function (list) { return LMS.bookProgressText(list) || '없음'; };
+      return {
+        args: { lesson_id: row.lesson_id, own_book_progress: sent },
+        target: { student_id: lesStr_(row.student_id), student_name: name, class_name: cname, date: lesStr_(row.lesson_date) },
+        before: shown(stored),
+        after: shown(next),
+        text: name + ' · ' + row.lesson_date + ' ' + cname + ' 개별 교재 진도: ' + shown(stored) + ' → ' + shown(next) +
+          (next.length ? (LMS.studentBooksWithClass(student) ? ' (반 진도와 함께 기록)' : ' (반 진도 대신 기록)') : ' (반 진도를 따름)')
+      };
+    },
+    run: function (svc, args) {
+      var row = LMS.findById(svc.table('Lessons'), 'lesson_id', args.lesson_id);
+      if (!row) throw new Error('수업 기록을 찾을 수 없습니다.');
+      var list = lesMergeBooks_(args.own_book_progress, LMS.bookProgressList(row.own_book_progress));
+      return svc.api.updateLesson({ lesson_id: args.lesson_id, own_book_progress: list });
+    },
+    verify: function (svc, args) {
+      var row = LMS.findById(svc.table('Lessons'), 'lesson_id', args.lesson_id);
+      var own = row ? LMS.bookProgressList(row.own_book_progress) : [];
+      var ok = !!row && args.own_book_progress.every(function (p) {
+        var hit = own.filter(function (o) { return o.book_id === p.book_id; })[0];
+        return lesStr_(p.text) ? !!hit && hit.text === lesStr_(p.text) : !hit;
+      });
+      return { ok: ok, after: LMS.bookProgressText(own) };
     }
   },
 

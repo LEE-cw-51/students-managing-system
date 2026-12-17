@@ -589,8 +589,21 @@ LMS.createAssignments = function (ctx) {
     saveRels();
     var created = assign({ student_id: rel.student_id, class_id: toClassId, start_date: start }, true);
     moveTempSource(rel.student_id, LMS.toStr(rel.class_id), LMS.toStr(toClassId), start);
+    carryTextbooks(rel.student_id, LMS.toStr(rel.class_id), LMS.toStr(toClassId));
     syncExamPrep([{ student_id: rel.student_id, start: LMS.toStr(rel.start_date), end: '' }]);
     return created;
+  }
+
+  /** The student's own textbooks (개별 교재) still in use in the class they leave go with them. */
+  function carryTextbooks(studentId, fromClassId, toClassId) {
+    if (!LMS.carryStudentTextbooks) return;
+    var students = table('Students');
+    var student = LMS.findById(students, 'student_id', studentId);
+    var books = student && LMS.carryStudentTextbooks(student, fromClassId, toClassId);
+    if (!books) return;
+    student.textbooks = books;
+    student.updated_at = now();
+    saveTable('Students', students);
   }
 
   function movePlan(data) {

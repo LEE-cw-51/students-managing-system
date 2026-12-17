@@ -78,7 +78,7 @@ describe('agent write action registry: definitions', () => {
 
   it('every registered action defines a complete tool on each of its surfaces', () => {
     const all = LMS.agentActions.list();
-    assert.equal(all.length, 49);
+    assert.equal(all.length, 51);
     assert.equal(new Set(all.map((a) => a.name)).size, all.length);
     all.forEach((a) => {
       Object.keys(a.limits).forEach((k) => assert.ok(a.parameters.properties[k].maxItems > 0, a.name + '.' + k));
@@ -115,7 +115,7 @@ describe('agent write action registry: preview and apply', () => {
         assert.throws(() => LMS.agentActions.preview(untouchedSvc, a.name, over), new RegExp('한 번에 ' + max + a.limits[k] + '까지'), a.name);
       });
     });
-    assert.equal(limited, 12);
+    assert.equal(limited, 14);
   });
 
   it('every registered action answers empty input with a proposal or a Korean error, never a crash', () => {
@@ -153,8 +153,8 @@ describe('agent write action registry: adapters', () => {
   it('the in-app assistant gets exactly the actions on its surface, in OpenAI and Anthropic form', () => {
     const shared = LMS.agentActions.list().filter((a) => a.surfaces.includes('assistant'));
     assert.deepEqual(shared.map((a) => a.name), [
-      'update_attendance', 'save_lesson', 'update_lesson', 'save_class_session',
-      'create_counseling', 'update_task_status'
+      'set_student_textbooks', 'update_attendance', 'save_lesson', 'update_lesson', 'save_own_book_progress',
+      'save_class_session', 'create_counseling', 'update_task_status'
     ]);
     const openAi = new Map(toolDefinitions().map((d) => [d.function.name, d.function]));
     const anthropic = new Map(anthropicToolDefinitions().map((d) => [d.name, d]));

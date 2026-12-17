@@ -162,13 +162,24 @@ LMS.createHomework = function (ctx) {
   }
 
   /** Sent homework lines of a day with their textbook and title settled (LMS.resolveHomeworkItems). */
-  function resolveItems(date, classId, list) {
-    var stored = sessionSync.homeworkItems(date, classId);
-    return LMS.resolveHomeworkItems(list, LMS.homeworkBooks(LMS.classTextbooks(ctx.requireClass(classId)), stored), stored);
+  function resolveItems(date, classId, list, studentId) {
+    var owner = LMS.toStr(studentId);
+    // Lines keep a textbook only from items they could share it with: the class's and the owner's own.
+    var stored = sessionSync.homeworkItems(date, classId).filter(function (it) {
+      return LMS.isClassHomeworkItem(it) || LMS.toStr(it.student_id) === owner;
+    });
+    return LMS.resolveHomeworkItems(list, LMS.homeworkBooks(booksFor_(classId, studentId), stored), stored);
   }
 
-  function sentItems_(date, classId, data) {
-    return resolveItems(date, classId, Array.isArray(data.items) ? data.items : data.titles);
+  /** Books homework may use: the class's, and for a student's own items their 개별 교재 in that class. */
+  function booksFor_(classId, studentId) {
+    var books = LMS.classTextbooks(ctx.requireClass(classId));
+    var student = studentId ? LMS.findById(table('Students'), 'student_id', studentId) : null;
+    return student ? books.concat(LMS.studentBooksForClass(LMS.studentTextbooks(student), classId)) : books;
+  }
+
+  function sentItems_(date, classId, data, studentId) {
+    return resolveItems(date, classId, Array.isArray(data.items) ? data.items : data.titles, studentId);
   }
 
   /**
@@ -213,7 +224,7 @@ LMS.createHomework = function (ctx) {
         data.replace_class !== undefined ? data.replace_class : data.homework_replace_class);
     }
     if (Array.isArray(data.items) || Array.isArray(data.titles)) {
-      replaceHomeworkItems_(date, classId, studentId, sentItems_(date, classId, data));
+      replaceHomeworkItems_(date, classId, studentId, sentItems_(date, classId, data, studentId));
     } else {
       sessionSync.afterHomeworkChanged(date, classId);
     }
@@ -245,7 +256,7 @@ LMS.createHomework = function (ctx) {
     var classItems = resolveItems(date, classId, opts.homework_items);
     var personalByStudent = {};
     students.forEach(function (s) {
-      personalByStudent[LMS.toStr(s.student_id)] = resolveItems(date, classId, s.personal_homework);
+      personalByStudent[LMS.toStr(s.student_id)] = resolveItems(date, classId, s.personal_homework, LMS.toStr(s.student_id));
     });
 
     var grades = {};
