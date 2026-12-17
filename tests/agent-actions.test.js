@@ -219,6 +219,54 @@ describe('agent write actions: homework', () => {
     await act('save_session_homework', { class_id: A, lesson_date: '2026-09-09', titles: ['프린트1'] });
     await act('save_student_homework_items', { class_id: A, student_id: hong, lesson_date: '2026-09-09', titles: ['개인 오답'], replace_class: true });
   });
+
+  it('same-named books: preview drop counts only the removed book’s checks; apply keeps the other', async () => {
+    const store = createMemoryStore({ today: '2026-12-13' });
+    const api0 = LMS.createService(store);
+    const cls = api0.createClass({
+      class_name: '동명반', weekday: '화',
+      textbooks: [
+        { book_id: 'n1', name: 'A', from: '2026-09-01', to: '2026-11-30' },
+        { book_id: 'n2', name: 'A', from: '2026-12-01', to: '' }
+      ]
+    });
+    const past = cls.textbooks[0].book_id;
+    const current = cls.textbooks[1].book_id;
+    const { student_id: sid } = api0.createStudent({ name: '가' });
+    api0.assignStudentToClass({ student_id: sid, class_id: cls.class_id, start_date: '2026-09-01' });
+    const DAY = '2026-12-01';
+    api0.saveTodaySession({
+      lesson_date: DAY, class_id: cls.class_id, session: {},
+      homework_items: [{ book_id: past, text: '10쪽' }, { book_id: current, text: '10쪽' }],
+      students: [{ student_id: sid, attendance: '출석' }]
+    });
+    const before = api0.getSessionHomework(DAY, cls.class_id).items;
+    api0.saveHomeworkChecks({
+      lesson_date: DAY, class_id: cls.class_id,
+      checks: [
+        { student_id: sid, item_id: before[0].item_id, status: 'B' },
+        { student_id: sid, item_id: before[1].item_id, status: 'A' }
+      ]
+    });
+    const svc = () => LMS.createService(store);
+    const run = async (fn) => fn(svc());
+    const preview = svc().previewAgentAction('save_session_homework', {
+      class_id: cls.class_id, lesson_date: DAY,
+      items: [{ book_id: current, text: '10쪽' }]
+    });
+    assert.match(preview.text, /숙제 체크 1건 삭제/);
+    const saved = svc().saveAgentTurn({
+      message: 'test same-name books', reply: 'ok',
+      calls: [{ tool: 'save_session_homework', args: preview.args, preview }]
+    });
+    const applied = await apply(APP_SESSION, { proposal_id: saved.message.proposal.proposal_id }, run);
+    assert.equal(applied.status, 'applied');
+    const after = svc().getSessionHomework(DAY, cls.class_id);
+    assert.deepEqual(after.items.map((it) => it.book_id), [current]);
+    assert.equal(after.checks.length, 1);
+    assert.equal(after.checks[0].status, 'A');
+    assert.equal(after.checks[0].item_id, before[1].item_id);
+  });
 });
 
 describe('agent write actions: makeup', () => {

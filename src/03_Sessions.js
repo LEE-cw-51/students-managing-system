@@ -31,7 +31,10 @@ LMS.createSessionSync = function (ctx) {
     return null;
   }
 
-  /** Merge the given session fields into the (date, class) row, creating it when missing. */
+  /**
+   * Merge the given session fields into the (date, class) row, creating it when missing. A progress
+   * text that differs from the stored one, sent without book_progress, replaces the per-textbook list.
+   */
   function upsert(fields) {
     var date = LMS.toStr(fields.lesson_date);
     var classId = LMS.toStr(fields.class_id);
@@ -51,11 +54,14 @@ LMS.createSessionSync = function (ctx) {
         test_scope: '',
         class_notice: '',
         memo: '',
+        book_progress: [],
         created_at: ts,
         updated_at: ts
       };
       rows.push(row);
     }
+    if (fields.book_progress !== undefined) row.book_progress = fields.book_progress;
+    else if (fields.progress !== undefined && LMS.toStr(fields.progress) !== LMS.toStr(row.progress)) row.book_progress = [];
     LMS.CLASS_SESSION_FIELDS.forEach(function (key) {
       if (Object.prototype.hasOwnProperty.call(fields, key) && fields[key] !== undefined) {
         row[key] = fields[key];
@@ -141,6 +147,7 @@ LMS.createSessionSync = function (ctx) {
     var lessons = table('Lessons');
     var prevMax = options.prevMax;
     var changed = false;
+    var bookProgress = LMS.bookProgressList(session && session.book_progress);
     lessons.forEach(function (row) {
       if (!sameDay(row, date, classId)) return;
       var next = {};
@@ -171,33 +178,42 @@ LMS.createSessionSync = function (ctx) {
           changed = true;
         }
       });
+      // A student's own progress is one text. Lessons.book_progress is written only here.
+      var books = ownProgress(row) ? [] : bookProgress;
+      if (session && JSON.stringify(LMS.bookProgressList(row.book_progress)) !== JSON.stringify(books)) {
+        row.book_progress = books;
+        changed = true;
+      }
     });
     if (changed) saveTable('Lessons', lessons);
   }
 
+  function classSessions(classId) {
+    return table('ClassSessions').filter(function (r) { return LMS.toStr(r.class_id) === LMS.toStr(classId); });
+  }
+
+  /** The class progress its sessions add up to now; take it before a save to pass to syncClassProgress. */
+  function recordedProgress(classId) {
+    var cls = LMS.findById(table('Classes'), 'class_id', classId);
+    return LMS.latestClassProgress(classSessions(classId), LMS.classTextbooks(cls));
+  }
+
   /**
-   * Keep Classes.current_progress on the latest recorded progress. prevProgress is the session's
-   * progress before this save: clearing the progress the class shows falls back to the latest left.
+   * Keep Classes.current_progress on the latest recorded progress. before is recordedProgress before
+   * this save. Saving the latest session always sets it. Any other change (an older session, a cleared
+   * text) moves it only when the class still shows the recorded text, not one typed by hand.
    */
-  function syncClassProgress(session, prevProgress) {
-    var progress = LMS.toStr(session.progress);
+  function syncClassProgress(session, before) {
     var classId = LMS.toStr(session.class_id);
-    var latest = table('ClassSessions').filter(function (r) {
-      return LMS.toStr(r.class_id) === classId && LMS.toStr(r.progress);
-    }).sort(function (a, b) {
-      return LMS.toStr(a.lesson_date).localeCompare(LMS.toStr(b.lesson_date));
-    }).pop();
     var classes = table('Classes');
     var cls = LMS.findById(classes, 'class_id', classId);
     if (!cls) return;
-    var next;
-    if (progress) {
-      if (latest && LMS.toStr(latest.lesson_date) > LMS.toStr(session.lesson_date)) return;
-      next = progress;
-    } else {
-      if (!latest || !prevProgress || LMS.toStr(cls.current_progress) !== LMS.toStr(prevProgress)) return;
-      next = LMS.toStr(latest.progress);
-    }
+    var next = recordedProgress(classId);
+    if (!next) return;
+    var isLatest = LMS.toStr(session.progress) && !classSessions(classId).some(function (r) {
+      return LMS.toStr(r.progress) && LMS.toStr(r.lesson_date) > LMS.toStr(session.lesson_date);
+    });
+    if (!isLatest && (next === before || LMS.toStr(cls.current_progress) !== before)) return;
     if (LMS.toStr(cls.current_progress) === next) return;
     cls.current_progress = next;
     cls.updated_at = ctx.now();
@@ -208,10 +224,10 @@ LMS.createSessionSync = function (ctx) {
   function saveSession(input) {
     var prev = find(input.lesson_date, input.class_id);
     var prevMax = prev ? prev.test_max_score : undefined;
-    var prevProgress = prev ? LMS.toStr(prev.progress) : '';
+    var before = recordedProgress(input.class_id);
     var row = upsert(input);
     copyToLessons(row.lesson_date, row.class_id, { prevMax: prevMax });
-    syncClassProgress(row, prevProgress);
+    syncClassProgress(row, before);
     return row;
   }
 
@@ -247,11 +263,11 @@ LMS.createSessionSync = function (ctx) {
       // A partial batch must not move the class max; it only seeds an empty one.
       if (max && !(session && !LMS.isBlank(session.test_max_score))) fields.test_max_score = LMS.toNum(max);
       if (Object.keys(fields).length) {
-        var prevProgress = session ? LMS.toStr(session.progress) : '';
+        var before = recordedProgress(g.classId);
         fields.lesson_date = g.date;
         fields.class_id = g.classId;
         session = upsert(fields);
-        syncClassProgress(session, prevProgress);
+        syncClassProgress(session, before);
       }
       var homework = LMS.modeValue(g.raws.map(function (r) { return LMS.toStr(r.homework); }));
       var titles = LMS.splitHomeworkLines(homework);
@@ -286,8 +302,35 @@ LMS.createSessionSync = function (ctx) {
     if (changed) saveTable('Lessons', lessons);
   }
 
+  /**
+   * Textbooks of the class got new names ({ book_id: name }): its records and the lesson copies show
+   * them. before is recordedProgress taken before the rename; a current_progress the teacher typed stays.
+   */
+  function renameBooks(classId, names, before) {
+    var rename = function (row) {
+      var list = LMS.bookProgressList(row.book_progress);
+      if (LMS.toStr(row.class_id) !== LMS.toStr(classId) ||
+          !list.some(function (p) { return names[p.book_id] && names[p.book_id] !== p.name; })) return row;
+      var next = list.map(function (p) { return Object.assign({}, p, { name: names[p.book_id] || p.name }); });
+      return Object.assign({}, row, { book_progress: next, progress: LMS.bookProgressText(next), updated_at: ctx.now() });
+    };
+    ['ClassSessions', 'Lessons'].forEach(function (name) {
+      var rows = table(name);
+      var next = rows.map(rename);
+      if (next.some(function (row, i) { return row !== rows[i]; })) saveTable(name, next);
+    });
+    var after = recordedProgress(classId);
+    if (after === before) return;
+    saveTable('Classes', table('Classes').map(function (c) {
+      return LMS.toStr(c.class_id) === LMS.toStr(classId) && LMS.toStr(c.current_progress) === before
+        ? Object.assign({}, c, { current_progress: after }) : c;
+    }));
+  }
+
   return {
     find: find,
+    recordedProgress: recordedProgress,
+    renameBooks: renameBooks,
     homeworkItems: homeworkItems,
     classHomeworkItems: classHomeworkItems,
     effectiveHomeworkText: effectiveHomeworkText,

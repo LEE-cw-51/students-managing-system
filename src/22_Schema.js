@@ -8,8 +8,27 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
   LMS = require('./00_Core.js');
 }
 
+/** v10: what a letter of the A–F scale becomes. */
+var TO_THREE_GRADES = { B: 'B', C: 'B', D: 'B', E: 'C', F: 'C' };
+/** Last lesson day graded on the first A·B·C scale (A 90%+, B 70%+, C below), before A–F. */
+var THREE_GRADES_UNTIL = '2026-10-31';
+
+/** How a lesson grade was worked out from its checks before v10: the A–F average, and the share of A before that. */
+var OLD_AUTO_GRADES = [
+  function (statuses) {
+    var points = { A: 100, B: 89, C: 79, D: 69, E: 59, F: 50 };
+    var average = statuses.reduce(function (sum, s) { return sum + (points[s] || 0); }, 0) / statuses.length;
+    var band = [['A', 90], ['B', 80], ['C', 70], ['D', 60], ['E', 51]].filter(function (b) { return average >= b[1]; })[0];
+    return band ? band[0] : 'F';
+  },
+  function (statuses) {
+    var share = statuses.filter(function (s) { return s === 'A'; }).length / statuses.length;
+    return share >= 0.9 ? 'A' : share >= 0.7 ? 'B' : 'C';
+  }
+];
+
 /**
- * ctx: table, saveTable, nextIds.
+ * ctx: table, saveTable, nextIds, checkedStatuses(lesson) → letters of the homework checked at it.
  * Callers run commands inside the service transaction.
  */
 LMS.createSchema = function (ctx) {
@@ -22,7 +41,7 @@ LMS.createSchema = function (ctx) {
     return isFinite(v) ? v : 1;
   }
 
-  /** v7: homework checks store A–F. 완료 → A, 미완료 → F. Safe to re-run. */
+  /** v7: homework checks store letters. 완료 → A, 미완료 → F (v10 turns F into C). Safe to re-run. */
   function migrateToV7_() {
     var checks = table('HomeworkChecks');
     var checksChanged = false;
@@ -35,25 +54,10 @@ LMS.createSchema = function (ctx) {
 
     var rows = table('Settings');
     var settingsChanged = false;
-    function put(key, value) {
-      var row = LMS.findById(rows, 'key', key);
-      if (!row) {
-        rows.push({ key: key, value: value });
-        settingsChanged = true;
-        return;
-      }
-      if (LMS.toStr(row.value) === '') {
-        row.value = value;
-        settingsChanged = true;
-      }
-    }
     rows.forEach(function (row) {
       if (row.key === 'assignment_B' && row.value === '89~70%') { row.value = '89~80%'; settingsChanged = true; }
       if (row.key === 'assignment_C' && row.value === '70% 미만') { row.value = '79~70%'; settingsChanged = true; }
     });
-    put('assignment_D', LMS.DEFAULT_SETTINGS.assignment_D);
-    put('assignment_E', LMS.DEFAULT_SETTINGS.assignment_E);
-    put('assignment_F', LMS.DEFAULT_SETTINGS.assignment_F);
     if (settingsChanged) saveTable('Settings', rows);
   }
 
@@ -90,6 +94,52 @@ LMS.createSchema = function (ctx) {
     }));
   }
 
+  /** The row with another grade and the old letter kept aside, or the row itself when nothing changes. */
+  function withGrade_(row, key, keepKey, next) {
+    var old = LMS.toStr(row[key]);
+    if (!next || next === old || LMS.toStr(row[keepKey])) return row;
+    var out = Object.assign({}, row);
+    out[key] = next;
+    out[keepKey] = old;
+    return out;
+  }
+
+  /**
+   * A lesson grade on the A–C scale. One that was worked out from the homework checks is worked out
+   * again from them, as the letter alone is not enough: until THREE_GRADES_UNTIL a C meant "under 70%",
+   * nothing done included, and later it meant 70–79. A grade picked by hand follows its letter.
+   */
+  function lessonGradeV10_(lesson) {
+    var old = LMS.toStr(lesson.assignment_completion).toUpperCase();
+    if (!old) return '';
+    var statuses = ctx.checkedStatuses(lesson);
+    if (statuses.length && OLD_AUTO_GRADES.some(function (grade) { return grade(statuses) === old; })) {
+      return LMS.aggregateAssignmentGrades(statuses.map(function (s) { return TO_THREE_GRADES[s] || s; })).grade;
+    }
+    if (old === 'C' && LMS.toStr(lesson.lesson_date) <= THREE_GRADES_UNTIL) return old;
+    return TO_THREE_GRADES[old] || '';
+  }
+
+  /**
+   * v10: homework grades are A 잘함, B 보통, C 미흡. On a check the old B–D become B and E·F become C;
+   * lesson grades follow lessonGradeV10_. The old letter stays in *_before_v10. Runs once: a C written
+   * after it means 미흡. The explanation texts follow only where they still are the old defaults.
+   */
+  function migrateToV10_() {
+    // Lessons first: they are worked out from the old letters of the checks.
+    saveTable('Lessons', table('Lessons').map(function (l) {
+      return withGrade_(l, 'assignment_completion', 'assignment_before_v10', lessonGradeV10_(l));
+    }));
+    saveTable('HomeworkChecks', table('HomeworkChecks').map(function (c) {
+      return withGrade_(c, 'status', 'status_before_v10', TO_THREE_GRADES[LMS.toStr(c.status).toUpperCase()]);
+    }));
+    var oldTexts = { assignment_A: '100~90%', assignment_B: '89~80%', assignment_C: '79~70%' };
+    var unused = ['assignment_D', 'assignment_E', 'assignment_F'];
+    saveTable('Settings', table('Settings').filter(function (row) { return unused.indexOf(row.key) === -1; }).map(function (row) {
+      return oldTexts[row.key] && row.value === oldTexts[row.key] ? Object.assign({}, row, { value: LMS.DEFAULT_SETTINGS[row.key] }) : row;
+    }));
+  }
+
   /** Bring stored tables up to LMS.SCHEMA_VERSION. Returns true when anything ran. */
   function ensureSchema() {
     var version = schemaVersion_();
@@ -102,6 +152,7 @@ LMS.createSchema = function (ctx) {
     if (version < 7) migrateToV7_();
     if (version < 8) migrateToV8_();
     if (version < 9) migrateToV9_();
+    if (version < 10) migrateToV10_();
     var meta = table('_Meta');
     var row = LMS.findById(meta, 'prefix', LMS.SCHEMA_META_KEY);
     if (!row) {

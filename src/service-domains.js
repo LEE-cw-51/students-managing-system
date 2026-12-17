@@ -82,8 +82,10 @@ var MAKEUP_BAG = {
 /** homework bag names → module method (skips ClassDay/Views helpers). */
 var HOMEWORK_BAG = {
   getSessionHomework: 'getSessionHomework',
+  resolveHomeworkItems: 'resolveItems',
   saveSessionHomework: 'saveSessionHomework',
   saveStudentHomeworkItems: 'saveStudentHomeworkItems',
+  previewDroppedChecks: 'previewDroppedChecks',
   saveHomeworkChecks: 'saveHomeworkChecks',
   getWeeklyHomeworkDashboard: 'getWeeklyHomeworkDashboard'
 };

@@ -13,9 +13,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
  * ctx: table, requireClass, requireStudent, assignments, examPeriods_, sessionSync,
  * lessons ports from createLessons (getLessons, getClassSession, getClassSessionNotice,
  * saveClassSession, saveLessonsBatch), homework ports from createHomework
- * (getSessionHomework, saveHomeworkChecks, saveSessionHomework, saveStudentHomeworkItems,
- * homeworkReplaceOn_, enrichHomeworkItem_, priorLessonDate_), studentBadges(student),
- * getClassPlan, setDailyPlanDone(classId, date, status).
+ * (getSessionHomework, applyClassDayHomework, homeworkReplaceOn_, enrichHomeworkItem_,
+ * priorLessonDate_), studentBadges(student), getClassPlan, setDailyPlanDone(classId, date, status).
  * Callers run commands inside the service transaction.
  */
 LMS.createClassDayRecording = function (ctx) {
@@ -36,6 +35,21 @@ LMS.createClassDayRecording = function (ctx) {
     return { students: students, onLeave: targets.onLeave };
   }
 
+  /** Books that can get progress on a date: those used that day, plus any the record already has. */
+  function progressBooks_(cls, date, session, earlierSessions, planTexts) {
+    var books = LMS.textbooksOn(LMS.classTextbooks(cls), date).filter(function (b) { return b.book_id; });
+    var recordedOnly = session.book_progress.filter(function (p) {
+      return !books.some(function (b) { return b.book_id === p.book_id; });
+    });
+    return books.concat(recordedOnly).map(function (b) {
+      var last = LMS.lastBookProgress(earlierSessions, b.book_id);
+      return {
+        book_id: b.book_id, name: b.name, plan: planTexts[b.book_id] || '',
+        last: last ? { date: last.date, text: last.text } : null
+      };
+    });
+  }
+
   function getTodayClassSession(date, classId) {
     var cls = ctx.requireClass(classId);
     var periods = ctx.examPeriods_();
@@ -53,9 +67,10 @@ LMS.createClassDayRecording = function (ctx) {
       });
     });
     var prevMeeting = LMS.previousMeetingDateFor(cls, date, periods);
-    var lastSession = table('ClassSessions').filter(function (r) {
+    var earlierSessions = table('ClassSessions').filter(function (r) {
       return LMS.toStr(r.class_id) === LMS.toStr(classId) && LMS.toStr(r.lesson_date) < date && LMS.toStr(r.progress);
-    }).sort(function (a, b) { return LMS.toStr(b.lesson_date).localeCompare(LMS.toStr(a.lesson_date)); })[0];
+    }).sort(function (a, b) { return LMS.toStr(b.lesson_date).localeCompare(LMS.toStr(a.lesson_date)); });
+    var lastSession = earlierSessions[0];
     var priorDate = ctx.priorLessonDate_(cls, date);
     var priorHomework = priorDate ? ctx.getSessionHomework(priorDate, classId) : null;
     var todayHomework = ctx.getSessionHomework(date, classId);
@@ -98,6 +113,7 @@ LMS.createClassDayRecording = function (ctx) {
     var cancellation = LMS.classCancellationOn(cls, date);
     var dailyPlan = ctx.getClassPlan(classId, '일간', date);
     var curriculum = LMS.classCurriculum(cls);
+    var session = ctx.getClassSession(date, classId);
     return {
       class: Object.assign({}, cls, { schedule: LMS.classSchedule(cls), schedule_label: LMS.scheduleLabel(LMS.classSchedule(cls)) }),
       date: date,
@@ -107,8 +123,9 @@ LMS.createClassDayRecording = function (ctx) {
       cancellation: cancellation ? { date: cancellation.date, reason: LMS.toStr(cancellation.reason) } : null,
       prev_meeting: prevMeeting,
       next_meeting: LMS.nextMeetingDateFor(cls, LMS.addDays(date, 1), periods),
-      last_progress: lastSession ? { date: lastSession.lesson_date, progress: lastSession.progress } : null,
-      session: ctx.getClassSession(date, classId),
+      last_progress: lastSession ? { date: lastSession.lesson_date, progress: lastSession.progress, by_book: LMS.bookProgressList(lastSession.book_progress).length > 0 } : null,
+      progress_books: progressBooks_(cls, date, session, earlierSessions, LMS.planProgressByBook(dailyPlan, curriculum)),
+      session: session,
       class_notice: ctx.getClassSessionNotice(date, classId),
       daily_plan: dailyPlan ? Object.assign({}, dailyPlan, {
         unit_titles: LMS.unitTitles(curriculum, LMS.jsonList(dailyPlan.unit_ids)),
@@ -127,6 +144,7 @@ LMS.createClassDayRecording = function (ctx) {
         }),
         checks_by_student: priorChecksByStudent
       } : null,
+      homework_books: LMS.homeworkBooks(LMS.textbooksOn(LMS.classTextbooks(cls), date), todayHomework.items),
       today_homework: {
         lesson_date: date,
         items: (todayHomework.class_items || todayHomework.items.filter(LMS.isClassHomeworkItem)),
@@ -148,40 +166,47 @@ LMS.createClassDayRecording = function (ctx) {
 
   /**
    * Save one class lesson from the today screen in a single transaction:
-   * prior homework checks → today's homework → class session → every student row.
-   * Everything is validated before the first write.
+   * applyClassDayHomework (prior checks + today's homework) → class session → every student row.
+   * Roster and lesson rows are validated in this transaction so a bad score rolls homework back.
    */
   function saveTodaySession(payload) {
     var p = payload || {};
     var date = LMS.toStr(p.lesson_date);
     var classId = LMS.toStr(p.class_id);
     if (!LMS.isIsoDate(date)) throw new Error('수업 날짜가 올바르지 않습니다.');
-    ctx.requireClass(classId);
-    var sessionInput = LMS.validateClassSessionInput(Object.assign({}, p.session || {}, { lesson_date: date, class_id: classId }));
+    var cls = ctx.requireClass(classId);
+    var existingSession = sessionSync.find(date, classId);
+    var sessionInput = LMS.resolveBookProgress(
+      LMS.validateClassSessionInput(Object.assign({}, p.session || {}, { lesson_date: date, class_id: classId })), cls, existingSession);
     var students = Array.isArray(p.students) ? p.students : [];
     if (!students.length) throw new Error('저장할 학생이 없습니다.');
-    var existingSession = sessionSync.find(date, classId);
     var maxScore = sessionInput.test_max_score !== undefined ? sessionInput.test_max_score
       : (existingSession ? existingSession.test_max_score : '');
     var difficulty = sessionInput.test_difficulty !== undefined ? sessionInput.test_difficulty
       : (existingSession ? existingSession.test_difficulty : '');
     var classProgress = LMS.toStr(sessionInput.progress !== undefined ? sessionInput.progress
       : (existingSession ? existingSession.progress : '')).trim();
-    var classHwTitles = (Array.isArray(p.homework_items) ? p.homework_items : []).map(function (it) {
-      return LMS.toStr(typeof it === 'string' ? it : it && it.title);
-    }).filter(Boolean);
-    var personalByStudent = {};
-    students.forEach(function (s) {
-      var sid = LMS.toStr(s.student_id);
-      var titles = [];
-      if (Array.isArray(s.personal_homework)) {
-        s.personal_homework.forEach(function (it) {
-          var t = LMS.toStr(typeof it === 'string' ? it : it && it.title);
-          if (t) titles.push(t);
-        });
+    var allowed = recordStudents_(date, classId, ctx.getLessons(date, classId)).students;
+    var requireAllowed = function (studentId) {
+      var student = ctx.requireStudent(studentId);
+      if (!allowed.some(function (a) { return LMS.toStr(a.student_id) === LMS.toStr(studentId); })) {
+        throw new Error('이 반 명단에 없는 학생입니다: ' + student.name);
       }
-      personalByStudent[sid] = titles;
+    };
+    // Roster first so prior checks and lesson rows share the same gate before any write.
+    students.forEach(function (s) { requireAllowed(s.student_id); });
+
+    var hw = ctx.applyClassDayHomework({
+      date: date,
+      classId: classId,
+      homework_items: p.homework_items,
+      students: students,
+      prior: p.prior || {},
+      assertStudent: requireAllowed
     });
+    var classItems = hw.classItems;
+    var personalByStudent = hw.personalByStudent;
+    var grades = hw.grades;
 
     var buildRow = function (s, grade) {
       var absent = LMS.toStr(s.attendance) === '결석';
@@ -194,7 +219,7 @@ LMS.createClassDayRecording = function (ctx) {
       }
       if (tested && !ownPaper && LMS.isBlank(maxScore)) throw new Error('테스트 만점을 입력해 주세요.');
       var replace = LMS.normalizeHomeworkReplaceClass(s.homework_replace_class);
-      var hwTitles = replace ? (personalByStudent[sid] || []) : classHwTitles.concat(personalByStudent[sid] || []);
+      var rowItems = replace ? personalByStudent[sid] : classItems.concat(personalByStudent[sid]);
       var ownText = LMS.toStr(s.progress).trim();
       // Own progress equal to the class progress would stop following later class edits.
       var own = LMS.toStr(s.progress_own) === 'Y' && ownText !== '' && ownText !== classProgress;
@@ -211,7 +236,7 @@ LMS.createClassDayRecording = function (ctx) {
         test_title: ownPaper ? LMS.toStr(s.test_title) : '',
         assignment_completion: LMS.toStr(s.assignment_completion) || grade || '',
         concentration: absent ? 'ABSENT' : LMS.toStr(s.concentration),
-        homework: hwTitles.join('\n'),
+        homework: LMS.joinHomeworkTitles(rowItems),
         special_note: LMS.toStr(s.special_note),
         student_notice: LMS.toStr(s.student_notice),
         homework_replace_class: replace,
@@ -221,41 +246,11 @@ LMS.createClassDayRecording = function (ctx) {
       if (own) row.progress = LMS.toStr(s.progress);
       return row;
     };
-    // Validate every row up front so a bad score never leaves a half-saved lesson.
-    var allowed = recordStudents_(date, classId, ctx.getLessons(date, classId)).students;
-    var requireAllowed = function (studentId) {
-      var student = ctx.requireStudent(studentId);
-      if (!allowed.some(function (a) { return LMS.toStr(a.student_id) === LMS.toStr(studentId); })) {
-        throw new Error('이 반 명단에 없는 학생입니다: ' + student.name);
-      }
-    };
+    // Validate every row so a bad score rolls back the homework writes in this transaction.
     students.forEach(function (s) {
-      requireAllowed(s.student_id);
       LMS.validateLessonInput(buildRow(s, ''));
     });
 
-    var grades = {};
-    var prior = p.prior || {};
-    var checks = Array.isArray(prior.checks) ? prior.checks : [];
-    checks.forEach(function (c) { requireAllowed(c && c.student_id); });
-    if (LMS.isIsoDate(LMS.toStr(prior.assigned_date)) && checks.length) {
-      var checked = ctx.saveHomeworkChecks({ lesson_date: prior.assigned_date, class_id: classId, check_date: date, checks: checks });
-      (checked.grades || []).forEach(function (g) { grades[g.student_id] = g.assignment_completion; });
-    }
-    if (Array.isArray(p.homework_items)) {
-      ctx.saveSessionHomework({ lesson_date: date, class_id: classId, items: p.homework_items });
-    }
-    students.forEach(function (s) {
-      if (!Array.isArray(s.personal_homework) && s.homework_replace_class === undefined) return;
-      var hwPayload = {
-        lesson_date: date,
-        class_id: classId,
-        student_id: s.student_id,
-        homework_replace_class: s.homework_replace_class
-      };
-      if (Array.isArray(s.personal_homework)) hwPayload.items = s.personal_homework;
-      ctx.saveStudentHomeworkItems(hwPayload);
-    });
     ctx.saveClassSession(sessionInput);
     var saved = ctx.saveLessonsBatch(students.map(function (s) {
       return buildRow(s, grades[LMS.toStr(s.student_id)]);

@@ -66,6 +66,11 @@ LMS.openTextbooks = function (books) {
   return (books || []).filter(function (b) { return !b.to; });
 };
 
+/** Books whose period covers the date. */
+LMS.textbooksOn = function (books, date) {
+  return (books || []).filter(function (b) { return (!b.from || b.from <= date) && (!b.to || b.to >= date); });
+};
+
 LMS.textbooksEqual = function (a, b) {
   var key = function (list) {
     return JSON.stringify((list || []).map(function (x) {
@@ -189,6 +194,98 @@ LMS.classCurriculum = function (cls) {
     };
   });
   return LMS.linkUnits(units, LMS.classTextbooks(cls));
+};
+
+/**
+ * Settle the per-textbook progress of a validated class session input: every book must belong to the
+ * class or to the stored record, names come from the class, and progress is derived from the list. An
+ * empty list means one text (progress). Input without book_progress is returned as it is. Running it
+ * on its own result changes nothing.
+ */
+LMS.resolveBookProgress = function (input, cls, stored) {
+  if (input.book_progress === undefined) return input;
+  if (!input.book_progress.length) return Object.assign({}, input, { progress: LMS.toStr(input.progress) });
+  var books = LMS.classTextbooks(cls).filter(function (b) { return b.book_id; });
+  var inClass = {};
+  books.forEach(function (b) { inClass[b.book_id] = true; });
+  // A book deleted from the class keeps the name its record was saved with.
+  var known = books.concat(LMS.bookProgressList(stored && stored.book_progress).filter(function (p) { return !inClass[p.book_id]; }));
+  var byId = {};
+  input.book_progress.forEach(function (p) {
+    if (!known.some(function (b) { return b.book_id === p.book_id; })) {
+      throw new Error('진도를 적은 교재(' + p.book_id + ')가 이 반의 교재 목록에 없습니다.');
+    }
+    if (byId[p.book_id]) throw new Error('같은 교재의 진도가 두 번 들어 있습니다.');
+    byId[p.book_id] = p;
+  });
+  var list = known.filter(function (b) { return byId[b.book_id]; }).map(function (b) {
+    return { book_id: b.book_id, name: b.name, text: byId[b.book_id].text };
+  });
+  var text = LMS.bookProgressText(list);
+  if (LMS.toStr(input.progress) && LMS.toStr(input.progress) !== text) {
+    throw new Error('진도(progress)와 교재별 진도(book_progress)는 한 번에 하나만 넣어 주세요.');
+  }
+  return Object.assign({}, input, { book_progress: list, progress: text });
+};
+
+/**
+ * Where the class is now, from its sessions: the latest progress. When that one is per textbook, books
+ * in use that it does not mention are filled in from the last session that covered them.
+ */
+LMS.latestClassProgress = function (sessions, books) {
+  var rows = (sessions || []).filter(function (r) { return LMS.toStr(r.progress); }).slice().sort(function (a, b) {
+    return LMS.toStr(b.lesson_date).localeCompare(LMS.toStr(a.lesson_date));
+  });
+  if (!rows.length) return '';
+  var latest = LMS.bookProgressList(rows[0].book_progress);
+  if (!latest.length) return LMS.toStr(rows[0].progress);
+  var missing = LMS.openTextbooks(books).map(function (b) {
+    if (latest.some(function (p) { return p.book_id === b.book_id; })) return null;
+    return LMS.lastBookProgress(rows, b.book_id);
+  }).filter(Boolean);
+  var found = latest.concat(missing);
+  var inOrder = (books || []).map(function (b) {
+    var hit = found.filter(function (p) { return p.book_id === b.book_id; })[0];
+    return hit && { book_id: b.book_id, name: b.name, text: hit.text };
+  }).filter(Boolean);
+  var gone = found.filter(function (p) { return !inOrder.some(function (q) { return q.book_id === p.book_id; }); });
+  return LMS.bookProgressText(inOrder.concat(gone));
+};
+
+/** The newest entry of one book in sessions sorted newest first: { book_id, name, text, date }, or null. */
+LMS.lastBookProgress = function (sessions, bookId) {
+  for (var i = 0; i < sessions.length; i++) {
+    var hit = LMS.bookProgressList(sessions[i].book_progress).filter(function (p) { return p.book_id === bookId; })[0];
+    if (hit) return Object.assign({}, hit, { date: LMS.toStr(sessions[i].lesson_date) });
+  }
+  return null;
+};
+
+/**
+ * What a daily plan puts in each book's progress box: the plan title when all its units are of one
+ * book, else the unit titles of each. {} when a unit has no book, as the title cannot be split then.
+ */
+LMS.planProgressByBook = function (plan, curriculum) {
+  var ids = LMS.jsonList(plan && plan.unit_ids).map(LMS.toStr);
+  var units = (curriculum || []).filter(function (u) { return ids.indexOf(u.unit_id) !== -1; });
+  if (!units.length || units.some(function (u) { return !u.book_id; })) return {};
+  var titles = {};
+  units.forEach(function (u) { titles[u.book_id] = (titles[u.book_id] || []).concat(u.title); });
+  var bookIds = Object.keys(titles);
+  var out = {};
+  bookIds.forEach(function (id) {
+    out[id] = bookIds.length === 1 && LMS.toStr(plan.title) ? LMS.toStr(plan.title) : titles[id].join(', ');
+  });
+  return out;
+};
+
+/** Books that kept their id but got another name: { book_id: new name }. */
+LMS.renamedTextbooks = function (before, after) {
+  var names = {};
+  after.forEach(function (b) {
+    if (b.book_id && before.some(function (p) { return p.book_id === b.book_id && p.name !== b.name; })) names[b.book_id] = b.name;
+  });
+  return names;
 };
 
 /** What changed between two lists, as short Korean lines (AI proposals show these before approval). */

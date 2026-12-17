@@ -195,20 +195,20 @@ describe('homework carried to the next lesson', () => {
         assigned_date: d.prior_homework.assigned_date,
         checks: d.students.flatMap((s) => [
           { index: 0, student_id: s.student_id, status: 'A' },
-          { index: 1, student_id: s.student_id, status: 'F' }
+          { index: 1, student_id: s.student_id, status: 'C' }
         ])
       },
       students: d.students.map((s) => ({
-        student_id: s.student_id, attendance: '출석', assignment_completion: s.student_id === kim.student_id ? 'B' : ''
+        student_id: s.student_id, attendance: '출석', assignment_completion: s.student_id === kim.student_id ? 'C' : ''
       }))
     }));
     const grade = (sid) => api.getLessons('2026-09-16', classId).find((l) => l.student_id === sid).assignment_completion;
-    assert.equal(grade(hong.student_id), 'C');
-    assert.equal(grade(kim.student_id), 'B');
+    assert.equal(grade(hong.student_id), 'B');
+    assert.equal(grade(kim.student_id), 'C');
     const first = api.getSessionHomework('2026-09-14', classId).items[0];
     api.saveSessionHomework({ lesson_date: '2026-09-14', class_id: classId, items: [{ item_id: first.item_id, title: first.title }] });
     assert.equal(grade(hong.student_id), 'A', 'only the done item is left');
-    assert.equal(grade(kim.student_id), 'B', 'teacher’s own grade kept');
+    assert.equal(grade(kim.student_id), 'C', 'teacher’s own grade kept');
   });
 });
 

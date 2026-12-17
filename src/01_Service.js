@@ -30,6 +30,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
   require('./24_Lifecycle.js');
   require('./25_PeriodPreview.js');
   require('./26_Textbooks.js');
+  require('./27_HomeworkItems.js');
   LMS.serviceDomains = require('./service-domains.js');
 }
 
@@ -275,7 +276,9 @@ LMS.createService = function (store) {
     nextIds: nextIds,
     requireClass: requireClass,
     assignments: assignments,
-    examPeriods: examPeriods
+    examPeriods: examPeriods,
+    sessionSync: sessionSync,
+    homework: homework
   });
   classCreatePort.create = classes.createClass;
 
@@ -296,7 +299,8 @@ LMS.createService = function (store) {
   var schema = LMS.createSchema({
     table: table,
     saveTable: saveTable,
-    nextIds: nextIds
+    nextIds: nextIds,
+    checkedStatuses: homework.checkedStatuses
   });
 
   var shell = LMS.createShell({
@@ -352,11 +356,9 @@ LMS.createService = function (store) {
     sessionSync: sessionSync,
     getLessons: lessons.getLessons,
     getSessionHomework: homework.getSessionHomework,
+    applyClassDayHomework: homework.applyClassDayHomework,
     getClassSession: lessons.getClassSession,
     getClassSessionNotice: lessons.getClassSessionNotice,
-    saveHomeworkChecks: homework.saveHomeworkChecks,
-    saveSessionHomework: homework.saveSessionHomework,
-    saveStudentHomeworkItems: homework.saveStudentHomeworkItems,
     saveClassSession: lessons.saveClassSession,
     saveLessonsBatch: lessons.saveLessonsBatch,
     homeworkReplaceOn_: homework.homeworkReplaceOn_,

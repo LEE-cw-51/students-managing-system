@@ -5,6 +5,7 @@
 var LMS = (typeof LMS !== 'undefined') ? LMS : {};
 if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
   LMS = require('../00_Core.js');
+  require('../26_Textbooks.js');
 }
 
 var STUDENT_ID = LMS.AGENT_PARAM.studentId;
@@ -17,7 +18,7 @@ var LESSON_PARAMS = {
   test_score: { type: 'number', description: '테스트 점수 (실시일 때)' },
   test_max_score: { type: 'number', description: '테스트 만점 (비우면 그날 반 기록의 만점)' },
   test_difficulty: { type: 'string', enum: LMS.DIFFICULTY, description: '테스트 난이도' },
-  assignment_completion: { type: 'string', enum: LMS.ASSIGNMENT, description: '과제 이행 등급 A–F' },
+  assignment_completion: { type: 'string', enum: LMS.ASSIGNMENT, description: '과제 이행 등급 (A 잘함, B 보통, C 미흡(안 한 숙제 포함))' },
   concentration: { type: 'string', enum: LMS.CONCENTRATION, description: '수업 집중도 A–D, 결석이면 ABSENT' },
   special_note: { type: 'string', description: '특이사항' },
   student_notice: { type: 'string', description: '학생·학부모 전달사항' }
@@ -32,6 +33,20 @@ var SESSION_PARAMS = {
   test_scope: { type: 'string', description: '시험 범위' },
   class_notice: { type: 'string', description: '반 공지' },
   memo: { type: 'string', description: '메모' }
+};
+
+var BOOK_PROGRESS_PARAM = {
+  type: 'array',
+  maxItems: LMS.MAX_TEXTBOOKS,
+  description: '교재별 진도 (교재를 여러 권 쓰는 반에서 progress 대신 씀). 바꿀 교재만 넣으면 그날 다른 교재의 진도는 그대로 둡니다. book_id는 list_classes의 textbooks에서 찾습니다.',
+  items: {
+    type: 'object',
+    properties: {
+      book_id: { type: 'string', description: '교재 ID' },
+      text: { type: 'string', description: '이 교재의 진도 (빈 값이면 이 교재의 진도를 지움)' }
+    },
+    required: ['book_id', 'text']
+  }
 };
 
 var LES_STUDENT_FIELDS_ = Object.keys(LESSON_PARAMS);
@@ -151,6 +166,29 @@ function lesRowMismatch_(row, item) {
   }));
 }
 
+/** The books an input sets, as [{ book_id, text }]; an empty text clears that book. */
+function lesSentBooks_(sent) {
+  if (!Array.isArray(sent) || !sent.length) throw new Error('교재별 진도(book_progress)에 교재를 하나 이상 넣어 주세요.');
+  var rows = sent.map(function (p) { return { book_id: lesStr_(p && p.book_id), text: lesStr_(p && p.text) }; });
+  if (rows.some(function (p) { return !p.book_id; })) throw new Error('교재별 진도에 교재 ID(book_id)를 넣어 주세요. list_classes의 textbooks에서 찾습니다.');
+  return rows;
+}
+
+/**
+ * The day's full per-textbook list with the sent books put in. Done again when the proposal is applied,
+ * so progress of other books edited while it was waiting is kept.
+ */
+function lesMergeBooks_(rows, stored) {
+  return LMS.bookProgressList(stored.filter(function (s) {
+    return !rows.some(function (p) { return p.book_id === s.book_id; });
+  }).concat(rows));
+}
+
+/** Per-textbook progress without order or names, for comparing. */
+function lesBookKey_(list) {
+  return JSON.stringify(LMS.bookProgressList(list).map(function (p) { return [p.book_id, p.text]; }).sort());
+}
+
 function lesNames_(names) {
   return names.length > 10 ? names.slice(0, 10).join(', ') + ' 외 ' + (names.length - 10) + '명' : names.join(', ');
 }
@@ -241,7 +279,7 @@ var actions = {
     parameters: {
       type: 'object',
       properties: Object.assign({ lesson_id: { type: 'string', description: '수업 기록 ID (예: LES-0012)' } }, LESSON_PARAMS, {
-        progress: { type: 'string', description: '진도 (반 기록)' },
+        progress: { type: 'string', description: '진도 (반 기록). 교재별로 적은 날이면 교재별 진도 대신 이 글 하나가 됩니다' },
         homework: { type: 'string', description: '숙제 (반 기록)' }
       }),
       required: ['lesson_id']
@@ -359,13 +397,14 @@ var actions = {
   save_class_session: {
     label: '반 수업 기록',
     progress: '반 수업 기록 준비 중',
-    description: '반의 하루 기록(진도·수업 내용·테스트 정보·시험 범위·공지·메모)을 저장합니다. 바꿀 항목만 넣습니다. 그날 학생 기록에도 진도와 테스트 정보가 함께 반영됩니다. class_id는 list_classes로 찾습니다.',
+    description: '반의 하루 기록(진도·수업 내용·테스트 정보·시험 범위·공지·메모)을 저장합니다. 바꿀 항목만 넣습니다. 교재를 여러 권 쓰는 반의 진도는 book_progress로 교재별로 넣습니다. 그날 학생 기록에도 진도와 테스트 정보가 함께 반영됩니다. class_id는 list_classes로 찾습니다.',
     surfaces: ['assistant', 'mcp'],
     parameters: {
       type: 'object',
-      properties: Object.assign({ class_id: CLASS_ID, lesson_date: DATE('수업일') }, SESSION_PARAMS),
+      properties: Object.assign({ class_id: CLASS_ID, lesson_date: DATE('수업일') }, SESSION_PARAMS, { book_progress: BOOK_PROGRESS_PARAM }),
       required: ['class_id', 'lesson_date']
     },
+    limits: { book_progress: '권' },
     preview: function (svc, args) {
       args = args || {};
       var cls = lesClass_(svc, args.class_id);
@@ -375,6 +414,19 @@ var actions = {
       var before = svc.api.getClassSession(date, cls.class_id);
       var diff = [];
       var out = { lesson_date: date, class_id: cls.class_id };
+      if (args.book_progress !== undefined && args.book_progress !== null) {
+        if (input.progress !== undefined) throw new Error('progress와 book_progress는 한 번에 하나만 넣어 주세요.');
+        if (!before.book_progress.length && LMS.textbooksOn(LMS.classTextbooks(cls), date).length < 2) {
+          throw new Error('이 날 교재를 여러 권 쓰는 반이 아닙니다. 진도는 progress로 넣어 주세요.');
+        }
+        var sent = lesSentBooks_(args.book_progress);
+        var books = lesMergeBooks_(sent, before.book_progress);
+        var resolved = LMS.resolveBookProgress({ book_progress: books }, cls, before);
+        if (lesBookKey_(books) !== lesBookKey_(before.book_progress)) {
+          out.book_progress = sent;
+          diff.push('진도 ' + (before.progress || '없음') + ' → ' + (resolved.progress || '없음'));
+        }
+      }
       LMS.CLASS_SESSION_FIELDS.forEach(function (k) {
         if (input[k] === undefined || lesSame_(before[k], input[k])) return;
         out[k] = input[k];
@@ -393,11 +445,14 @@ var actions = {
       };
     },
     run: function (svc, args) {
-      return svc.api.saveClassSession(args);
+      if (args.book_progress === undefined) return svc.api.saveClassSession(args);
+      var stored = svc.api.getClassSession(args.lesson_date, args.class_id).book_progress;
+      return svc.api.saveClassSession(Object.assign({}, args, { book_progress: lesMergeBooks_(args.book_progress, stored) }));
     },
     verify: function (svc, args) {
       var row = svc.api.getClassSession(args.lesson_date, args.class_id);
-      var ok = LMS.CLASS_SESSION_FIELDS.every(function (k) { return args[k] === undefined || lesSame_(row[k], args[k]); });
+      var ok = LMS.CLASS_SESSION_FIELDS.every(function (k) { return args[k] === undefined || lesSame_(row[k], args[k]); }) &&
+        (args.book_progress === undefined || lesBookKey_(row.book_progress) === lesBookKey_(lesMergeBooks_(args.book_progress, row.book_progress)));
       return { ok: ok, after: row.session_id || '' };
     }
   },

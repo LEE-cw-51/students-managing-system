@@ -119,14 +119,15 @@ LMS.createLessons = function (ctx) {
       class_notice: '',
       memo: ''
     };
+    base.book_progress = LMS.bookProgressList(base.book_progress);
     if (base.test_scope === undefined || base.test_scope === null) base.test_scope = '';
     if (!LMS.toStr(base.class_notice)) base.class_notice = getClassSessionNotice(date, classId);
     return base;
   }
 
   function saveClassSession(data) {
-    var input = LMS.validateClassSessionInput(data);
-    ctx.requireClass(input.class_id);
+    var valid = LMS.validateClassSessionInput(data);
+    var input = LMS.resolveBookProgress(valid, ctx.requireClass(valid.class_id), sessionSync.find(valid.lesson_date, valid.class_id));
     var row = sessionSync.saveSession(input);
     removeLegacyNotice_(input.lesson_date, input.class_id);
     return Object.assign({}, row);
