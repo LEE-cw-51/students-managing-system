@@ -8,6 +8,7 @@ import { Async, EmptyState } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import Badges from '@/components/domain/Badges';
+import ClassProgressField, { initialProgress, progressPayload, progressText } from './ClassProgressField';
 import DailyReportsModal from './DailyReportsModal';
 import CancelDayDialog from '@/components/domain/class/CancelDayDialog';
 import { api, useApi } from '@/lib/client-api';
@@ -68,8 +69,7 @@ function initialForm(d) {
   const todayReplace = (d.today_homework && d.today_homework.replace_by_student) || {};
   return {
     session: {
-      // No record yet → start from today's plan so the usual case is just a confirm.
-      progress: ses.progress || (!d.recorded_count && d.daily_plan ? d.daily_plan.title || '' : ''),
+      ...initialProgress(d),
       content: ses.content || '',
       test_on: !!(ses.test_title || ses.test_max_score || ses.test_scope || anyTest),
       test_title: ses.test_title || '',
@@ -220,10 +220,12 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   const priorClassItems = (prior && prior.items ? prior.items : []).filter((it) => it.item_id);
   const hasPriorHomework = anyPriorReady(data);
   const setSession = (key, v) => setForm((f) => ({ ...f, session: { ...f.session, [key]: v } }));
+  const progressBooks = data.progress_books || [];
+  const classProgress = progressText(form.session, progressBooks).trim();
   const setStudent = (id, key, v) => setForm((f) => ({ ...f, students: { ...f.students, [id]: { ...f.students[id], [key]: v } } }));
   const setOwnProgress = (id, on) => setForm((f) => ({
     ...f,
-    students: { ...f.students, [id]: { ...f.students[id], progress_own: on, own_progress: on ? f.session.progress : '' } }
+    students: { ...f.students, [id]: { ...f.students[id], progress_own: on, own_progress: on ? classProgress : '' } }
   }));
   const setOwnTest = (id, on) => setForm((f) => {
     const v = f.students[id];
@@ -264,7 +266,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   const presentCount = data.students.filter((s) => form.students[s.student_id].attendance !== '결석').length;
   const ses = form.session;
   const commonSummary = [
-    ses.progress.trim() ? `진도: ${ses.progress.trim().replace(/\s+/g, ' ')}` : '진도 미입력',
+    classProgress ? `진도: ${classProgress.replace(/\s+/g, ' ')}` : '진도 미입력',
     ses.test_on ? `테스트 봄${String(ses.test_max_score).trim() ? `(만점 ${ses.test_max_score})` : ''}` : '테스트 없음',
     ses.class_notice.trim() ? '공지 있음' : '',
     ses.memo.trim() ? '메모 있음' : ''
@@ -352,7 +354,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         lesson_date: data.date,
         class_id: cls.class_id,
         session: {
-          progress: s.progress, content: s.content, class_notice: s.class_notice, memo: s.memo,
+          ...progressPayload(s, progressBooks), content: s.content, class_notice: s.class_notice, memo: s.memo,
           test_title: s.test_on ? s.test_title : '', test_max_score: s.test_on ? s.test_max_score : '', test_difficulty: s.test_on ? s.test_difficulty : '',
           test_scope: s.test_on ? s.test_scope : ''
         },
@@ -369,7 +371,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         students: data.students.map((st) => {
           const v = form.students[st.student_id];
           const tested = s.test_on && v.attendance !== '결석' && String(v.test_score).trim() !== '';
-          const own = v.progress_own && v.own_progress.trim() !== '' && v.own_progress.trim() !== s.progress.trim();
+          const own = v.progress_own && v.own_progress.trim() !== '' && v.own_progress.trim() !== classProgress;
           return {
             ...(own ? { progress_own: 'Y', progress: v.own_progress.trim() } : { progress_own: '' }),
             ...(ownTested(v) ? {
@@ -452,8 +454,8 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
             onClose={() => setCancelling(false)} onDone={() => onSaved()} />
         ) : null}
         {commonOpen ? <div className="form-grid" id="rec-common">
-          <div className="field span-all">
-            <label htmlFor="rec-progress">진도</label>
+          <ClassProgressField ses={form.session} books={progressBooks} lastProgress={data.last_progress}
+            onChange={(patch) => setForm((f) => ({ ...f, session: { ...f.session, ...patch } }))}>
             {data.daily_plan ? (
               <div className="plan-check">
                 <span>계획: <strong>{data.daily_plan.title || data.daily_plan.content}</strong></span>
@@ -461,13 +463,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                 <span className="hint">고르지 않으면 계획대로 끝낸 것으로 봅니다. 다음 초안을 짤 때 씁니다.</span>
               </div>
             ) : null}
-            <textarea id="rec-progress" rows={2} value={form.session.progress} onChange={(e) => setSession('progress', e.target.value)} />
-            {data.last_progress ? (
-              <span className="hint">지난 수업({shortDate(data.last_progress.date)}): {data.last_progress.progress}{' '}
-                {!form.session.progress ? <button type="button" className="link-btn" onClick={() => setSession('progress', data.last_progress.progress)}>그대로 가져오기</button> : null}
-              </span>
-            ) : null}
-          </div>
+          </ClassProgressField>
           <div className="field span-all">
             <label htmlFor="rec-content">수업 내용 (선택)</label>
             <textarea id="rec-content" rows={2} value={form.session.content} onChange={(e) => setSession('content', e.target.value)} />

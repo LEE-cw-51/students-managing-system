@@ -48,7 +48,7 @@ LMS.TABLES = {
     'test_status', 'test_score', 'test_max_score', 'test_difficulty',
     'assignment_completion', 'concentration', 'progress', 'homework',
     'special_note', 'student_notice', 'homework_replace_class', 'test_scope',
-    'created_at', 'updated_at', 'progress_own', 'test_title', 'test_own'
+    'created_at', 'updated_at', 'progress_own', 'test_title', 'test_own', 'book_progress'
   ],
   ClassSessionNotices: [
     'id', 'lesson_date', 'class_id', 'class_notice', 'created_at', 'updated_at'
@@ -56,7 +56,7 @@ LMS.TABLES = {
   ClassSessions: [
     'session_id', 'lesson_date', 'class_id', 'progress', 'content',
     'test_title', 'test_max_score', 'test_difficulty', 'test_scope', 'class_notice', 'memo',
-    'created_at', 'updated_at'
+    'created_at', 'updated_at', 'book_progress'
   ],
   ExamPeriods: [
     'exam_period_id', 'title', 'start_date', 'end_date', 'suspended_class_ids',
@@ -1282,18 +1282,49 @@ LMS.sessionKey = function (date, classId) {
   return LMS.toStr(date) + '|' + LMS.toStr(classId);
 };
 
+/**
+ * Progress per textbook of a class session or student lesson: [{ book_id, name, text }], blank texts
+ * left out. name is the book's name at the time, so a record reads the same after the book is deleted.
+ * Empty when the progress was written as one text.
+ */
+LMS.bookProgressList = function (value) {
+  return LMS.jsonList(value).map(function (p) {
+    return { book_id: LMS.toStr(p && p.book_id), name: LMS.toStr(p && p.name), text: LMS.toStr(p && p.text) };
+  }).filter(function (p) { return p.book_id && p.text; });
+};
+
+/** The one-line progress derived from the per-textbook list: "교재A: … · 교재B: …". */
+LMS.bookProgressText = function (list) {
+  return LMS.bookProgressList(list).map(function (p) {
+    return p.name + ': ' + p.text.replace(/\s+/g, ' ');
+  }).join(' · ');
+};
+
+/** Progress over time, repeats skipped. Each textbook has its own line of progress; one-text rows share one. */
 LMS.uniqProgress = function (lessons) {
   var ordered = (lessons || []).slice().sort(function (a, b) {
     return LMS.toStr(a.lesson_date).localeCompare(LMS.toStr(b.lesson_date));
   });
-  var items = [];
-  ordered.forEach(function (row) {
-    var p = LMS.toStr(row.progress).replace(/\s+/g, ' ');
+  var groups = [];
+  var add = function (bookId, name, text) {
+    var p = LMS.toStr(text).replace(/\s+/g, ' ');
     if (!p) return;
-    if (items.length && items[items.length - 1] === p) return;
-    items.push(p);
+    var group = groups.filter(function (g) { return g.book_id === bookId; })[0];
+    if (!group) {
+      group = { book_id: bookId, name: name, items: [] };
+      groups.push(group);
+    }
+    group.name = name;
+    if (group.items[group.items.length - 1] !== p) group.items.push(p);
+  };
+  ordered.forEach(function (row) {
+    var books = LMS.bookProgressList(row.book_progress);
+    if (!books.length) add('', '', row.progress);
+    books.forEach(function (b) { add(b.book_id, b.name, b.text); });
   });
-  return items.join(' → ');
+  return groups.map(function (g) {
+    return (g.book_id ? g.name + ': ' : '') + g.items.join(' → ');
+  }).join(' · ');
 };
 
 LMS.collectSpecialNotes = function (lessons) {
@@ -1724,6 +1755,8 @@ LMS.validateClassSessionInput = function (data) {
     if (!Object.prototype.hasOwnProperty.call(data, key) || data[key] === undefined) return;
     out[key] = LMS.toStr(data[key]);
   });
+  // Not a text field: the books are checked against the class in LMS.resolveBookProgress.
+  if (data.book_progress !== undefined) out.book_progress = LMS.bookProgressList(data.book_progress);
   if (out.test_max_score !== undefined && out.test_max_score !== '') {
     var max = LMS.toNum(out.test_max_score);
     if (max === null || max <= 0) throw new Error('테스트 만점은 0보다 큰 숫자여야 합니다.');

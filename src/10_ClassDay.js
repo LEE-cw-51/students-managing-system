@@ -36,6 +36,21 @@ LMS.createClassDayRecording = function (ctx) {
     return { students: students, onLeave: targets.onLeave };
   }
 
+  /** Books that can get progress on a date: those used that day, plus any the record already has. */
+  function progressBooks_(cls, date, session, earlierSessions, planTexts) {
+    var books = LMS.textbooksOn(LMS.classTextbooks(cls), date).filter(function (b) { return b.book_id; });
+    var recordedOnly = session.book_progress.filter(function (p) {
+      return !books.some(function (b) { return b.book_id === p.book_id; });
+    });
+    return books.concat(recordedOnly).map(function (b) {
+      var last = LMS.lastBookProgress(earlierSessions, b.book_id);
+      return {
+        book_id: b.book_id, name: b.name, plan: planTexts[b.book_id] || '',
+        last: last ? { date: last.date, text: last.text } : null
+      };
+    });
+  }
+
   function getTodayClassSession(date, classId) {
     var cls = ctx.requireClass(classId);
     var periods = ctx.examPeriods_();
@@ -53,9 +68,10 @@ LMS.createClassDayRecording = function (ctx) {
       });
     });
     var prevMeeting = LMS.previousMeetingDateFor(cls, date, periods);
-    var lastSession = table('ClassSessions').filter(function (r) {
+    var earlierSessions = table('ClassSessions').filter(function (r) {
       return LMS.toStr(r.class_id) === LMS.toStr(classId) && LMS.toStr(r.lesson_date) < date && LMS.toStr(r.progress);
-    }).sort(function (a, b) { return LMS.toStr(b.lesson_date).localeCompare(LMS.toStr(a.lesson_date)); })[0];
+    }).sort(function (a, b) { return LMS.toStr(b.lesson_date).localeCompare(LMS.toStr(a.lesson_date)); });
+    var lastSession = earlierSessions[0];
     var priorDate = ctx.priorLessonDate_(cls, date);
     var priorHomework = priorDate ? ctx.getSessionHomework(priorDate, classId) : null;
     var todayHomework = ctx.getSessionHomework(date, classId);
@@ -98,6 +114,7 @@ LMS.createClassDayRecording = function (ctx) {
     var cancellation = LMS.classCancellationOn(cls, date);
     var dailyPlan = ctx.getClassPlan(classId, '일간', date);
     var curriculum = LMS.classCurriculum(cls);
+    var session = ctx.getClassSession(date, classId);
     return {
       class: Object.assign({}, cls, { schedule: LMS.classSchedule(cls), schedule_label: LMS.scheduleLabel(LMS.classSchedule(cls)) }),
       date: date,
@@ -107,8 +124,9 @@ LMS.createClassDayRecording = function (ctx) {
       cancellation: cancellation ? { date: cancellation.date, reason: LMS.toStr(cancellation.reason) } : null,
       prev_meeting: prevMeeting,
       next_meeting: LMS.nextMeetingDateFor(cls, LMS.addDays(date, 1), periods),
-      last_progress: lastSession ? { date: lastSession.lesson_date, progress: lastSession.progress } : null,
-      session: ctx.getClassSession(date, classId),
+      last_progress: lastSession ? { date: lastSession.lesson_date, progress: lastSession.progress, by_book: LMS.bookProgressList(lastSession.book_progress).length > 0 } : null,
+      progress_books: progressBooks_(cls, date, session, earlierSessions, LMS.planProgressByBook(dailyPlan, curriculum)),
+      session: session,
       class_notice: ctx.getClassSessionNotice(date, classId),
       daily_plan: dailyPlan ? Object.assign({}, dailyPlan, {
         unit_titles: LMS.unitTitles(curriculum, LMS.jsonList(dailyPlan.unit_ids)),
@@ -156,11 +174,12 @@ LMS.createClassDayRecording = function (ctx) {
     var date = LMS.toStr(p.lesson_date);
     var classId = LMS.toStr(p.class_id);
     if (!LMS.isIsoDate(date)) throw new Error('수업 날짜가 올바르지 않습니다.');
-    ctx.requireClass(classId);
-    var sessionInput = LMS.validateClassSessionInput(Object.assign({}, p.session || {}, { lesson_date: date, class_id: classId }));
+    var cls = ctx.requireClass(classId);
+    var existingSession = sessionSync.find(date, classId);
+    var sessionInput = LMS.resolveBookProgress(
+      LMS.validateClassSessionInput(Object.assign({}, p.session || {}, { lesson_date: date, class_id: classId })), cls, existingSession);
     var students = Array.isArray(p.students) ? p.students : [];
     if (!students.length) throw new Error('저장할 학생이 없습니다.');
-    var existingSession = sessionSync.find(date, classId);
     var maxScore = sessionInput.test_max_score !== undefined ? sessionInput.test_max_score
       : (existingSession ? existingSession.test_max_score : '');
     var difficulty = sessionInput.test_difficulty !== undefined ? sessionInput.test_difficulty
