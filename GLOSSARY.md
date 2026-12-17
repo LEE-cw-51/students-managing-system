@@ -28,7 +28,7 @@
 
 ## 수업 기록
 
-- **수업일 기록**: 하루 반 저장의 읽기·쓰기(`getTodayClassSession` / `saveTodaySession`)는 `src/10_ClassDay.js`만 합니다. 반 기록 ↔ Lessons 복사 규칙은 계속 `src/03_Sessions.js`입니다.
+- **수업일 기록**: 하루 반 저장의 읽기·쓰기(`getTodayClassSession` / `saveTodaySession`)는 `src/10_ClassDay.js`만 합니다. 숙제 settle·prior 체크·당일 숙제 쓰기는 `createHomework`의 `applyClassDayHomework`가 맡기고, ClassDay는 그 결과로 학생 행 숙제 글·과제 등급을 채웁니다. 반 기록 ↔ Lessons 복사 규칙은 계속 `src/03_Sessions.js`입니다.
 - **수업 기록·반 세션** (`Lessons` / `ClassSessions`): 학생 수업 행·반 세션·공지 읽기·쓰기는 `src/14_Lessons.js`(`createLessons`)만 합니다. 복사 locality는 `src/03_Sessions.js`에 남고, 수업일 화면은 ClassDay가 lessons 포트를 호출합니다.
 - **반 기록(원본)과 학생 기록의 복사 필드**: 반 기록(`ClassSessions` 행)이 그날 반 값의 원본이고, 학생 수업 기록(`Lessons` 행)은 복사본을 가집니다. 복사와 역방향 반영은 `src/03_Sessions.js`만 합니다.
   - 진도는 개인 진도(`progress_own`)가 없는 학생에게, 숙제 글은 그 학생의 유효 숙제(반 공통 항목 + 개인 항목, `homework_replace_class`면 개인만)를 학생 기록에 복사합니다. 체크리스트가 없으면 학생 기록에 가장 많은 글을 씁니다.
@@ -43,8 +43,8 @@
   - **교체**: 이전 교재는 새 시작일 전날에 끝납니다. 이전 교재가 바로 그날 시작했으면 같은 날 끝납니다. 이름만으로 바꾸는 요청(`textbook`, AI 비서)은 사용 중인 교재가 한 권 이하일 때만 받습니다.
   - **교재 이력 표시** (`textbook_timeline`): 반 화면이 받는 교재 이력 모양입니다. 교재 목록 순서(새 교재가 뒤)로 `label`(예: `개념원리 (2026-03-01 ~ 2026-06-30)`, 사용 중이면 `~ 사용 중`, 시작일이 없으면 `시작일 없음`)과 `current`(사용 중 여부)를 줍니다. 반 개요는 지난 교재만, 반 정보 수정은 전부 보여 주고, 둘 다 `label`을 그대로 씁니다. (`LMS.textbookTimeline`)
 - **학생 시험 통계**: 월간 보고서, 학생 개인 화면, 반 통계의 학생별 월 평균은 만점이 달라도 `(점수 ÷ 만점) × 100`입니다. 일일 보고서와 한 시험의 반 평균은 원점수입니다. 만점이 다른 날의 일일 보고서 반 평균은 비웁니다.
-- **숙제 항목·확인** (`HomeworkItems` / `HomeworkChecks`): 반·개인 숙제 목록, 확인 등급, 주간 숙제 현황, 확인일 계산은 `src/13_Homework.js`(`createHomework`)만 합니다. 반 기록 ↔ 숙제 글 복사는 계속 `src/03_Sessions.js`입니다. 수업일 화면은 ClassDay가 homework 포트를 호출합니다.
-- **교재별 숙제** (`HomeworkItems.book_id`·`book_name`·`text`): 숙제 한 줄은 교재 하나 또는 **교재 외**(`book_id` 빈 값)에 속합니다. `text`는 적은 글, `title`은 거기서 만든 값입니다(`LMS.homeworkTitle`: 교재가 있으면 `쎈: 80~83쪽`). 교재가 정해지기 전 숙제는 교재 외로 읽습니다. 저장할 때 교재를 확인하는 규칙은 `LMS.resolveHomeworkItems`, 고친 줄이 어느 기존 항목(확인 등급)을 이어받는지는 `LMS.matchHomeworkRows`(`src/27_HomeworkItems.js`)에만 있습니다. 교재 이름을 고치면(같은 `book_id`) 지난 진도와 숙제 글의 이름도 바뀌고, 이미 저장한 월간 보고서 글은 바뀌지 않습니다.
+- **숙제 항목·확인** (`HomeworkItems` / `HomeworkChecks`): 반·개인 숙제 목록, 확인 등급, 주간 숙제 현황, 확인일 계산은 `src/13_Homework.js`(`createHomework`)만 합니다. 수업일 쓰기의 settle+persist 인터페이스는 `applyClassDayHomework`입니다. 반 기록 ↔ 숙제 글 복사는 계속 `src/03_Sessions.js`입니다. 수업일 화면은 ClassDay가 `applyClassDayHomework`와 읽기용 `getSessionHomework` 등을 호출합니다.
+- **교재별 숙제** (`HomeworkItems.book_id`·`book_name`·`text`): 숙제 한 줄은 교재 하나 또는 **교재 외**(`book_id` 빈 값)에 속합니다. `text`는 적은 글, `title`은 거기서 만든 값입니다(`LMS.homeworkTitle`: 교재가 있으면 `쎈: 80~83쪽`). 교재가 정해지기 전 숙제는 교재 외로 읽습니다. 저장할 때 교재를 확인하는 규칙은 `LMS.resolveHomeworkItems`, 고친 줄이 어느 기존 항목(확인 등급)을 이어받는지는 `LMS.matchHomeworkRows`(`src/27_HomeworkItems.js`)에만 있습니다. 매칭은 **교재 범위**입니다(`item_id` → 같은 `book_id`+제목/본문 → 같은 `book_id`만); 동명 교재라도 제목만으로 다른 책의 등급이 넘어가지 않습니다. 수업일 화면의 settle+쓰기는 `applyClassDayHomework`이고, AI 비서는 같은 `resolveItems`·`previewDroppedChecks`를 씁니다. 교재 이름을 고치면(같은 `book_id`) 지난 진도와 숙제 글의 이름도 바뀌고, 이미 저장한 월간 보고서 글은 바뀌지 않습니다.
 - **숙제 완료**: 등급이 A인 숙제 칸일 때만입니다(예전 값 `완료`는 A로 봄). B(보통)·C(미흡)는 모두 미완료이고(예전 값 `미완료`는 C), 미입력 칸은 완료도 미완료도 아닙니다. 숙제 기록의 완료 수·미완료 목록, 학생 숙제의 미완료 목록, 학생 배지의 숙제 미완료 날, 수업 기록의 숙제 완료 수, 오늘 화면의 숙제 미완료 학생 수가 모두 `LMS.isHomeworkDone`을 씁니다.
 - **숙제 완료율** (%): 등급을 입력한 칸 중 숙제 완료(A) 칸의 비율입니다. 미입력 칸은 빼고, 숙제를 낸 날 그 반에 배정된 학생만 셉니다(지금 휴원·퇴원 여부는 보지 않음). 반·학생 개요, 통계, 숙제 기록, 강의 계획 AI 입력이 모두 숙제 통계(`LMS.homeworkStats` / Views `homeworkStats_`)를 통해 씁니다.
 - **숙제 평균 점수** (점): 숙제 완료율과 같은 칸(등급을 입력한 칸, 그날 그 반 학생만)의 등급 점수 평균입니다. A 100, B 75, C 50(`LMS.ASSIGNMENT_POINTS`). 완료 여부가 아니라 얼마나 잘 했는지를 봅니다. 숙제 완료율 옆에 함께 보여 주고(반·학생 개요, 반 통계 추이, 숙제 기록 표, 학생 숙제 탭), 강의 계획 AI 입력에도 함께 넘깁니다.

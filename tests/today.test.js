@@ -65,6 +65,40 @@ describe('saveTodaySession', () => {
     assert.equal(s.api.getClassSession(TODAY, s.classId).test_title, '확인 테스트');
   });
 
+  it('one save applies prior checks with today class and personal homework titles', () => {
+    const s = seeded();
+    const ses = s.api.getTodayClassSession(TODAY, s.classId);
+    const first = ses.students[0].student_id;
+    const priorChecks = ses.students.flatMap((st) =>
+      (ses.prior_homework.items || []).map((it) => ({
+        item_id: it.item_id, student_id: st.student_id, status: 'A'
+      }))
+    );
+    const res = s.api.saveTodaySession({
+      lesson_date: TODAY,
+      class_id: s.classId,
+      session: { progress: '진도', test_max_score: '10', test_difficulty: '중' },
+      prior: { assigned_date: ses.prior_homework.assigned_date, checks: priorChecks },
+      homework_items: [{ title: '공통숙제' }],
+      students: ses.students.map((st, i) => ({
+        student_id: st.student_id,
+        attendance: '출석',
+        test_status: '미실시',
+        personal_homework: i === 0 ? [{ title: '개인보충' }] : undefined
+      }))
+    });
+    assert.equal(res.grades[first], 'A');
+    const lesson = s.api.getLessons(TODAY, s.classId).find((l) => l.student_id === first);
+    assert.equal(lesson.homework, '공통숙제\n개인보충');
+    assert.equal(lesson.assignment_completion, 'A');
+    const hw = s.api.getSessionHomework(TODAY, s.classId);
+    assert.deepEqual(hw.class_items.map((it) => it.title), ['공통숙제']);
+    assert.deepEqual(
+      hw.items.filter((it) => it.student_id === first).map((it) => it.title),
+      ['개인보충']
+    );
+  });
+
   it('students with their own progress get it in their daily report', () => {
     const s = seeded();
     const p = payload(s);

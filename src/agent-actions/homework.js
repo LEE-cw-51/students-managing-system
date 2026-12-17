@@ -53,8 +53,7 @@ function hwLines_(svc, cls, date, args) {
   if (Array.isArray(args.items) && Array.isArray(args.titles)) throw new Error('숙제 목록은 items와 titles 중 하나만 넣어 주세요.');
   var list = Array.isArray(args.items) ? args.items : args.titles;
   if (!Array.isArray(list)) return null;
-  var stored = hwStored_(svc, date, hwStr_(cls.class_id));
-  return LMS.resolveHomeworkItems(list, LMS.homeworkBooks(LMS.classTextbooks(cls), stored), stored);
+  return svc.api.resolveHomeworkItems(date, hwStr_(cls.class_id), list);
 }
 
 function hwStored_(svc, date, classId) {
@@ -92,8 +91,7 @@ function hwSameList_(a, b) {
 
 /** Checks dropped when the owner's stored items are replaced by `lines` (same row matching as the save). */
 function hwDroppedChecks_(svc, date, classId, studentId, lines) {
-  var removed = LMS.matchHomeworkRows(hwOwned_(svc, date, classId, studentId), lines).removed.map(function (r) { return hwStr_(r.item_id); });
-  return svc.table('HomeworkChecks').filter(function (c) { return removed.indexOf(hwStr_(c.item_id)) !== -1; }).length;
+  return svc.api.previewDroppedChecks(date, classId, studentId, lines);
 }
 
 function hwLessonRow_(svc, date, classId, studentId) {

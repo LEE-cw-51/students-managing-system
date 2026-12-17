@@ -13,9 +13,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
  * ctx: table, requireClass, requireStudent, assignments, examPeriods_, sessionSync,
  * lessons ports from createLessons (getLessons, getClassSession, getClassSessionNotice,
  * saveClassSession, saveLessonsBatch), homework ports from createHomework
- * (getSessionHomework, resolveHomeworkItems, saveHomeworkChecks, saveSessionHomework, saveStudentHomeworkItems,
- * homeworkReplaceOn_, enrichHomeworkItem_, priorLessonDate_), studentBadges(student),
- * getClassPlan, setDailyPlanDone(classId, date, status).
+ * (getSessionHomework, applyClassDayHomework, homeworkReplaceOn_, enrichHomeworkItem_,
+ * priorLessonDate_), studentBadges(student), getClassPlan, setDailyPlanDone(classId, date, status).
  * Callers run commands inside the service transaction.
  */
 LMS.createClassDayRecording = function (ctx) {
@@ -167,8 +166,8 @@ LMS.createClassDayRecording = function (ctx) {
 
   /**
    * Save one class lesson from the today screen in a single transaction:
-   * prior homework checks → today's homework → class session → every student row.
-   * Everything is validated before the first write.
+   * applyClassDayHomework (prior checks + today's homework) → class session → every student row.
+   * Roster and lesson rows are validated in this transaction so a bad score rolls homework back.
    */
   function saveTodaySession(payload) {
     var p = payload || {};
@@ -187,12 +186,27 @@ LMS.createClassDayRecording = function (ctx) {
       : (existingSession ? existingSession.test_difficulty : '');
     var classProgress = LMS.toStr(sessionInput.progress !== undefined ? sessionInput.progress
       : (existingSession ? existingSession.progress : '')).trim();
-    // Settled once, so the items and the homework text of the student rows below say the same.
-    var classItems = ctx.resolveHomeworkItems(date, classId, p.homework_items);
-    var personalByStudent = {};
-    students.forEach(function (s) {
-      personalByStudent[LMS.toStr(s.student_id)] = ctx.resolveHomeworkItems(date, classId, s.personal_homework);
+    var allowed = recordStudents_(date, classId, ctx.getLessons(date, classId)).students;
+    var requireAllowed = function (studentId) {
+      var student = ctx.requireStudent(studentId);
+      if (!allowed.some(function (a) { return LMS.toStr(a.student_id) === LMS.toStr(studentId); })) {
+        throw new Error('이 반 명단에 없는 학생입니다: ' + student.name);
+      }
+    };
+    // Roster first so prior checks and lesson rows share the same gate before any write.
+    students.forEach(function (s) { requireAllowed(s.student_id); });
+
+    var hw = ctx.applyClassDayHomework({
+      date: date,
+      classId: classId,
+      homework_items: p.homework_items,
+      students: students,
+      prior: p.prior || {},
+      assertStudent: requireAllowed
     });
+    var classItems = hw.classItems;
+    var personalByStudent = hw.personalByStudent;
+    var grades = hw.grades;
 
     var buildRow = function (s, grade) {
       var absent = LMS.toStr(s.attendance) === '결석';
@@ -232,41 +246,11 @@ LMS.createClassDayRecording = function (ctx) {
       if (own) row.progress = LMS.toStr(s.progress);
       return row;
     };
-    // Validate every row up front so a bad score never leaves a half-saved lesson.
-    var allowed = recordStudents_(date, classId, ctx.getLessons(date, classId)).students;
-    var requireAllowed = function (studentId) {
-      var student = ctx.requireStudent(studentId);
-      if (!allowed.some(function (a) { return LMS.toStr(a.student_id) === LMS.toStr(studentId); })) {
-        throw new Error('이 반 명단에 없는 학생입니다: ' + student.name);
-      }
-    };
+    // Validate every row so a bad score rolls back the homework writes in this transaction.
     students.forEach(function (s) {
-      requireAllowed(s.student_id);
       LMS.validateLessonInput(buildRow(s, ''));
     });
 
-    var grades = {};
-    var prior = p.prior || {};
-    var checks = Array.isArray(prior.checks) ? prior.checks : [];
-    checks.forEach(function (c) { requireAllowed(c && c.student_id); });
-    if (LMS.isIsoDate(LMS.toStr(prior.assigned_date)) && checks.length) {
-      var checked = ctx.saveHomeworkChecks({ lesson_date: prior.assigned_date, class_id: classId, check_date: date, checks: checks });
-      (checked.grades || []).forEach(function (g) { grades[g.student_id] = g.assignment_completion; });
-    }
-    if (Array.isArray(p.homework_items)) {
-      ctx.saveSessionHomework({ lesson_date: date, class_id: classId, items: classItems });
-    }
-    students.forEach(function (s) {
-      if (!Array.isArray(s.personal_homework) && s.homework_replace_class === undefined) return;
-      var hwPayload = {
-        lesson_date: date,
-        class_id: classId,
-        student_id: s.student_id,
-        homework_replace_class: s.homework_replace_class
-      };
-      if (Array.isArray(s.personal_homework)) hwPayload.items = personalByStudent[LMS.toStr(s.student_id)];
-      ctx.saveStudentHomeworkItems(hwPayload);
-    });
     ctx.saveClassSession(sessionInput);
     var saved = ctx.saveLessonsBatch(students.map(function (s) {
       return buildRow(s, grades[LMS.toStr(s.student_id)]);

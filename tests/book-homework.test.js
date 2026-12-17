@@ -120,6 +120,44 @@ describe('homework per textbook', () => {
     assert.deepEqual(t.grades(), { '쎈: 10쪽': 'A' });
     assert.throws(() => check('프린트'), /여러 개입니다/);
   });
+
+  it('same-named past and current books keep checks on the original book_id without item_id', () => {
+    const store = createMemoryStore({ today: TODAY });
+    const api = LMS.createService(store);
+    const cls = api.createClass({
+      class_name: 'A반', weekday: '화',
+      textbooks: [
+        { book_id: 'n1', name: 'A', from: '2026-09-01', to: '2026-11-30' },
+        { book_id: 'n2', name: 'A', from: '2026-12-01', to: '' }
+      ]
+    });
+    const past = cls.textbooks[0].book_id;
+    const current = cls.textbooks[1].book_id;
+    const { student_id: sid } = api.createStudent({ name: '가' });
+    api.assignStudentToClass({ student_id: sid, class_id: cls.class_id, start_date: '2026-09-01' });
+    const save = (items) => api.saveTodaySession({
+      lesson_date: DAY, class_id: cls.class_id, session: {}, homework_items: items,
+      students: [{ student_id: sid, attendance: '출석' }]
+    });
+    save([h(past, '10쪽'), h(current, '10쪽')]);
+    const before = api.getSessionHomework(DAY, cls.class_id).items;
+    assert.deepEqual(before.map((it) => it.book_id), [past, current]);
+    api.saveHomeworkChecks({
+      lesson_date: DAY, class_id: cls.class_id,
+      checks: [
+        { student_id: sid, item_id: before[0].item_id, status: 'B' },
+        { student_id: sid, item_id: before[1].item_id, status: 'A' }
+      ]
+    });
+    save([h(past, '10쪽'), h(current, '10쪽')]);
+    const after = api.getSessionHomework(DAY, cls.class_id);
+    assert.deepEqual(after.items.map((it) => [it.item_id, it.book_id]), before.map((it) => [it.item_id, it.book_id]));
+    const byBook = Object.fromEntries(after.checks.map((c) => {
+      const it = after.items.find((row) => row.item_id === c.item_id);
+      return [it.book_id, c.status];
+    }));
+    assert.deepEqual(byBook, { [past]: 'B', [current]: 'A' });
+  });
 });
 
 describe('renaming a textbook', () => {

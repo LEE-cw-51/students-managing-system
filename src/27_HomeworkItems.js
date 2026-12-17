@@ -83,8 +83,9 @@ LMS.sortHomeworkRows = function (rows) {
 
 /**
  * Which stored row each settled line takes over, so its checks stay: the same item_id, else the same
- * title, else the next free row of the same textbook (an edited line). A line never takes a row of
- * another textbook by position, so grades do not move between books.
+ * textbook and same title (or same text via homeworkItemBook), else the next free row of the same
+ * textbook (an edited line). Matching is book-scoped — a line never takes a row of another textbook
+ * by title alone, so same-named books do not swap grades.
  * rows: one owner's items. Returns { rows: [row or null per line], removed: [rows no line took] }.
  */
 LMS.matchHomeworkRows = function (rows, lines) {
@@ -92,7 +93,11 @@ LMS.matchHomeworkRows = function (rows, lines) {
   var taken = lines.map(function () { return null; });
   [
     function (row, line) { return !!line.item_id && LMS.toStr(row.item_id) === line.item_id; },
-    function (row, line) { return LMS.toStr(row.title) === line.title; },
+    function (row, line) {
+      if (LMS.toStr(row.book_id) !== line.book_id) return false;
+      return LMS.toStr(row.title) === line.title ||
+        LMS.homeworkItemBook(row).text === LMS.toStr(line.text);
+    },
     function (row, line) { return LMS.toStr(row.book_id) === line.book_id; }
   ].forEach(function (fits) {
     lines.forEach(function (line, i) {

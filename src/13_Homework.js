@@ -229,6 +229,77 @@ LMS.createHomework = function (ctx) {
   }
 
   /**
+   * Class-day write path for homework: settle class + personal lines, apply prior checks, then
+   * optionally replace today's class/personal items (same guards as saveTodaySession used to inline).
+   * assertStudent(studentId) runs before each check/student write so roster rules stay with ClassDay.
+   * Returns settled items for lesson row text and grades for assignment_completion.
+   */
+  function applyClassDayHomework(opts) {
+    opts = opts || {};
+    var date = LMS.toStr(opts.date);
+    var classId = LMS.toStr(opts.classId);
+    var students = Array.isArray(opts.students) ? opts.students : [];
+    var prior = opts.prior || {};
+    var assertStudent = typeof opts.assertStudent === 'function' ? opts.assertStudent : function () {};
+
+    var classItems = resolveItems(date, classId, opts.homework_items);
+    var personalByStudent = {};
+    students.forEach(function (s) {
+      personalByStudent[LMS.toStr(s.student_id)] = resolveItems(date, classId, s.personal_homework);
+    });
+
+    var grades = {};
+    var checks = Array.isArray(prior.checks) ? prior.checks : [];
+    checks.forEach(function (c) { assertStudent(c && c.student_id); });
+    if (LMS.isIsoDate(LMS.toStr(prior.assigned_date)) && checks.length) {
+      var checked = saveHomeworkChecks({
+        lesson_date: prior.assigned_date,
+        class_id: classId,
+        check_date: date,
+        checks: checks
+      });
+      (checked.grades || []).forEach(function (g) { grades[g.student_id] = g.assignment_completion; });
+    }
+    if (Array.isArray(opts.homework_items)) {
+      saveSessionHomework({ lesson_date: date, class_id: classId, items: classItems });
+    }
+    students.forEach(function (s) {
+      if (!Array.isArray(s.personal_homework) && s.homework_replace_class === undefined) return;
+      var hwPayload = {
+        lesson_date: date,
+        class_id: classId,
+        student_id: s.student_id,
+        homework_replace_class: s.homework_replace_class
+      };
+      if (Array.isArray(s.personal_homework)) hwPayload.items = personalByStudent[LMS.toStr(s.student_id)];
+      saveStudentHomeworkItems(hwPayload);
+    });
+    return { classItems: classItems, personalByStudent: personalByStudent, grades: grades };
+  }
+
+  /**
+   * How many stored checks would be deleted if this owner's items were replaced by `lines`
+   * (same LMS.matchHomeworkRows as the save). Used by agent preview; not a write.
+   */
+  function previewDroppedChecks(date, classId, studentId, lines) {
+    date = LMS.toStr(date);
+    classId = LMS.toStr(classId);
+    studentId = LMS.toStr(studentId);
+    var owned = table('HomeworkItems').filter(function (row) {
+      return LMS.toStr(row.lesson_date) === date &&
+        LMS.toStr(row.class_id) === classId &&
+        LMS.toStr(row.student_id) === studentId;
+    });
+    var removed = LMS.matchHomeworkRows(owned, lines || []).removed.map(function (row) {
+      return LMS.toStr(row.item_id);
+    });
+    if (!removed.length) return 0;
+    return table('HomeworkChecks').filter(function (c) {
+      return removed.indexOf(LMS.toStr(c.item_id)) !== -1;
+    }).length;
+  }
+
+  /**
    * Date whose homework is checked at the lesson on `date`: the previous scheduled meeting, or a
    * later recorded day (a makeup, or a day of the class's old timetable) when there is one.
    */
@@ -571,6 +642,8 @@ LMS.createHomework = function (ctx) {
     checkedStatuses: checkedStatuses,
     saveSessionHomework: saveSessionHomework,
     saveStudentHomeworkItems: saveStudentHomeworkItems,
+    applyClassDayHomework: applyClassDayHomework,
+    previewDroppedChecks: previewDroppedChecks,
     saveHomeworkChecks: saveHomeworkChecks,
     getWeeklyHomeworkDashboard: getWeeklyHomeworkDashboard,
     homeworkReplaceOn_: homeworkReplaceOn_,
