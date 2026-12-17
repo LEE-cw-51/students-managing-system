@@ -14,6 +14,17 @@ function oneLine_(value) {
   return LMS.toStr(value).replace(/\s*\n\s*/g, ' ');
 }
 
+/**
+ * Stored items whose typed text (not title) is `text`, when they all belong to one textbook. Empty when
+ * none match, when a 교재 외 line has the same text, or when two textbooks have it, as the book is unclear.
+ */
+function sameTextInOneBook_(storedItems, text) {
+  var hits = (storedItems || []).filter(function (row) { return oneLine_(LMS.homeworkItemBook(row).text) === text; });
+  var bookIds = hits.map(function (row) { return LMS.toStr(row.book_id); });
+  var one = bookIds.length && bookIds.every(function (id) { return id && id === bookIds[0]; });
+  return one ? hits : [];
+}
+
 /** The textbook part of a stored item. Rows saved before textbooks have only a title. */
 LMS.homeworkItemBook = function (row) {
   return {
@@ -40,7 +51,8 @@ LMS.homeworkBooks = function (books, storedItems) {
 /**
  * Settle sent homework lines into [{ item_id, book_id, book_name, text, title }], leaving out blank ones.
  * A line with a book_id field says its own textbook ('' = 교재 외). One without it (a text, or { title }
- * of an older form) keeps the textbook of the stored item with the same title, else it is 교재 외.
+ * of an older form) keeps the textbook of the stored item with the same title, or with the same text
+ * when only one textbook has that text; else it is 교재 외.
  * Running it on its own result changes nothing.
  * books: LMS.homeworkBooks; storedItems: every stored item of the day.
  */
@@ -54,6 +66,8 @@ LMS.resolveHomeworkItems = function (list, books, storedItems) {
     if (!text) return null;
     if (!saysBook) {
       var same = (storedItems || []).filter(function (row) { return oneLine_(row.title) === text; });
+      // "80쪽" sent without its textbook name: the stored line with that text, when only one textbook has it.
+      if (!same.length) same = sameTextInOneBook_(storedItems, text);
       var stored = same.filter(function (row) { return itemId && LMS.toStr(row.item_id) === itemId; })[0] || same[0];
       var kept = stored ? LMS.homeworkItemBook(stored) : null;
       if (kept && kept.book_id) {

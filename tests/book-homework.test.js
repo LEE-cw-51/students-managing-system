@@ -112,6 +112,24 @@ describe('homework per textbook', () => {
     assert.throws(() => t.save(NEXT, [h(B, '1쪽')]), /교재 목록에 없습니다/);
   });
 
+  it('a line sent as text without its textbook name keeps that textbook and its grade', () => {
+    const t = setup();
+    t.save(DAY, [h(B, '80쪽'), h('', '프린트')]);
+    t.items().forEach((it) => t.check(it, 'B'));
+    t.api.saveSessionHomework({ lesson_date: DAY, class_id: t.classId, titles: ['80쪽', '프린트'] });
+    assert.deepEqual(t.lines(), [[B, '쎈: 80쪽'], ['', '프린트']]);
+    assert.deepEqual(t.grades(), { '쎈: 80쪽': 'B', '프린트': 'B' });
+    const proposal = t.api.previewAgentAction('save_session_homework', { class_id: t.classId, lesson_date: DAY, titles: ['80쪽', '복습'] });
+    assert.deepEqual(proposal.args.items, [h(B, '80쪽'), h('', '복습')]);
+    assert.doesNotMatch(proposal.text, /삭제/);
+  });
+
+  it('a text two textbooks share stays 교재 외, as the book is unclear', () => {
+    const t = setup();
+    t.save(DAY, [h(A, '10쪽'), h(B, '10쪽')]);
+    assert.deepEqual(t.api.saveSessionHomework({ lesson_date: DAY, class_id: t.classId, titles: ['10쪽'] }).items.map((it) => [it.book_id, it.title]), [['', '10쪽']]);
+  });
+
   it('the same page of two books can only be checked by title when it is clear which one is meant', () => {
     const t = setup();
     t.save(DAY, [h(A, '10쪽'), h(B, '10쪽'), h('', '프린트'), h('', '프린트')]);
