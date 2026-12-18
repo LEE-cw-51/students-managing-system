@@ -151,8 +151,11 @@ LMS.createSessionSync = function (ctx) {
     lessons.forEach(function (row) {
       if (!sameDay(row, date, classId)) return;
       var next = {};
+      // 개별 교재: a 함께 row shows the class progress and its own books after it.
+      var own = LMS.bookProgressList(row.own_book_progress);
+      var withOwn = LMS.withOwnBookProgress(session ? session.progress : '', bookProgress, own);
       if (session) {
-        if (!ownProgress(row)) next.progress = LMS.toStr(session.progress);
+        if (!ownProgress(row)) next.progress = withOwn.progress;
         if (tested(row) && !ownPaper(row)) {
           next.test_difficulty = LMS.toStr(session.test_difficulty);
           // Max score follows the session (a cleared one too) unless the row carries its own value.
@@ -178,8 +181,9 @@ LMS.createSessionSync = function (ctx) {
           changed = true;
         }
       });
-      // A student's own progress is one text. Lessons.book_progress is written only here.
-      var books = ownProgress(row) ? [] : bookProgress;
+      // A student's own progress is one text, or the own books' list when they replace the class
+      // progress (대신). Lessons.book_progress is written only here.
+      var books = ownProgress(row) ? own : withOwn.book_progress;
       if (session && JSON.stringify(LMS.bookProgressList(row.book_progress)) !== JSON.stringify(books)) {
         row.book_progress = books;
         changed = true;
@@ -246,7 +250,8 @@ LMS.createSessionSync = function (ctx) {
       var key = LMS.sessionKey(row.lesson_date, row.class_id);
       if (!groups[key]) groups[key] = { date: row.lesson_date, classId: row.class_id, raws: [], classRaws: [], testedRaws: [] };
       groups[key].raws.push(rawList[i] || {});
-      if (!ownProgress(row)) groups[key].classRaws.push(rawList[i] || {});
+      // Rows with their own books (개별 교재) carry more than the class progress.
+      if (!ownProgress(row) && !LMS.bookProgressList(row.own_book_progress).length) groups[key].classRaws.push(rawList[i] || {});
       // An own-paper row never sets the class max or difficulty.
       if (tested(row) && !ownPaper(row)) groups[key].testedRaws.push(rawList[i] || {});
     });

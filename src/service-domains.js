@@ -139,7 +139,8 @@ var STUDENTS_BAG = {
   previewGradePromotion: 'previewGradePromotion',
   promoteGrades: 'promoteGrades',
   getStudentClasses: 'getStudentClasses',
-  setStudentsStatus: 'setStudentsStatus'
+  setStudentsStatus: 'setStudentsStatus',
+  saveStudentTextbooks: 'saveStudentTextbooks'
 };
 
 /** classes + roster bag names → module method. */
@@ -274,6 +275,7 @@ var STUDENTS_PUBLIC = [
   'previewGradePromotion',
   'promoteGrades',
   'purgeStudent',
+  'saveStudentTextbooks',
   'setStudentsStatus',
   'updateStudent'
 ];

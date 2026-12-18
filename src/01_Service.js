@@ -31,6 +31,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
   require('./25_PeriodPreview.js');
   require('./26_Textbooks.js');
   require('./27_HomeworkItems.js');
+  require('./28_StudentTextbooks.js');
   LMS.serviceDomains = require('./service-domains.js');
 }
 
@@ -258,6 +259,7 @@ LMS.createService = function (store) {
     nextIds: nextIds,
     requireStudent: requireStudent,
     assignments: assignments,
+    sessionSync: sessionSync,
     today: function () { return store.today(); }
   });
 

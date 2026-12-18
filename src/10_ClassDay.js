@@ -50,6 +50,30 @@ LMS.createClassDayRecording = function (ctx) {
     });
   }
 
+  /**
+   * A student's own textbooks (개별 교재) on a class date: those in use that day, plus any the lesson
+   * already has. Each carries its last progress before the date and its units, for the progress boxes.
+   */
+  function ownBooks_(student, classId, date, lesson) {
+    var books = LMS.studentBooksOn(student, classId, date).map(function (b) { return { book_id: b.book_id, name: b.name }; });
+    LMS.bookProgressList(lesson && lesson.own_book_progress).forEach(function (p) {
+      if (!books.some(function (b) { return b.book_id === p.book_id; })) books.push({ book_id: p.book_id, name: p.name });
+    });
+    if (!books.length) return [];
+    var last = LMS.lastOwnBookProgress(table('Lessons').filter(function (l) {
+      return LMS.toStr(l.student_id) === LMS.toStr(student.student_id);
+    }), date);
+    var units = LMS.studentCurriculum(student);
+    return books.map(function (b) {
+      return Object.assign({}, b, {
+        last: last[b.book_id] || null,
+        units: units.filter(function (u) { return u.book_id === b.book_id; }).map(function (u) {
+          return { unit_id: u.unit_id, title: u.title, completed: u.completed };
+        })
+      });
+    });
+  }
+
   function getTodayClassSession(date, classId) {
     var cls = ctx.requireClass(classId);
     var periods = ctx.examPeriods_();
@@ -144,7 +168,7 @@ LMS.createClassDayRecording = function (ctx) {
         }),
         checks_by_student: priorChecksByStudent
       } : null,
-      homework_books: LMS.homeworkBooks(LMS.textbooksOn(LMS.classTextbooks(cls), date), todayHomework.items),
+      homework_books: LMS.homeworkBooks(LMS.textbooksOn(LMS.classTextbooks(cls), date), todayHomework.items.filter(LMS.isClassHomeworkItem)),
       today_homework: {
         lesson_date: date,
         items: (todayHomework.class_items || todayHomework.items.filter(LMS.isClassHomeworkItem)),
@@ -155,7 +179,14 @@ LMS.createClassDayRecording = function (ctx) {
       students: students.map(function (s) {
         return Object.assign({}, s, {
           lesson: byStudent[s.student_id] || null,
-          badges: ctx.studentBadges ? ctx.studentBadges(s) : []
+          badges: ctx.studentBadges ? ctx.studentBadges(s) : [],
+          own_books: ownBooks_(s, classId, date, byStudent[s.student_id]),
+          // Books the student's own homework may use besides the class's: their 개별 교재 that day,
+          // and any their stored items of the day already have.
+          own_homework_books: LMS.homeworkBooks(LMS.studentBooksOn(s, classId, date), todayPersonalByStudent[s.student_id]).filter(function (b) {
+            return !LMS.classTextbooks(cls).some(function (c) { return c.book_id === b.book_id; });
+          }),
+          class_books_too: LMS.studentBooksWithClass(s) ? 'Y' : ''
         });
       }),
       on_leave: onLeave,
@@ -244,6 +275,8 @@ LMS.createClassDayRecording = function (ctx) {
       };
       // Rows without their own progress send none, so the class progress is copied onto them.
       if (own) row.progress = LMS.toStr(s.progress);
+      // 개별 교재: the lessons module settles the list and what it does to the progress.
+      if (Array.isArray(s.own_book_progress)) row.own_book_progress = s.own_book_progress;
       return row;
     };
     // Validate every row so a bad score rolls back the homework writes in this transaction.

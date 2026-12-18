@@ -45,6 +45,44 @@ function toNumber(v) {
   return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
 }
 
+/**
+ * Progress boxes of a student's own textbooks (개별 교재). Unit titles are offered as suggestions, the
+ * first unfinished one as the hint; the last recorded progress can be copied in.
+ */
+function OwnBookProgress({ student, texts, onChange }) {
+  const withClass = student.class_books_too === 'Y';
+  return (
+    <div className="sr-field sr-progress sr-own-books" role="group" aria-label={`${student.name} 개별 교재 진도`}>
+      <span className="sr-label">개별 교재</span>
+      <div className="stack-sm" style={{ flex: 1 }}>
+        {student.own_books.map((b) => {
+          const listId = `own-units-${student.student_id}-${b.book_id}`;
+          const next = (b.units || []).find((u) => !u.completed);
+          const text = texts[b.book_id] || '';
+          return (
+            <div key={b.book_id} className="stack-sm">
+              <div className="cluster" style={{ flexWrap: 'nowrap' }}>
+                <span className="muted" style={{ minWidth: 72 }}>{b.name}</span>
+                <input value={text} list={(b.units || []).length ? listId : undefined} aria-label={`${student.name} ${b.name} 진도`}
+                  placeholder={next ? `예: ${next.title}` : '오늘 안 나갔으면 비워 두세요'} onChange={(e) => onChange(b.book_id, e.target.value)} />
+                {(b.units || []).length ? (
+                  <datalist id={listId}>{b.units.map((u) => <option key={u.unit_id} value={u.title} />)}</datalist>
+                ) : null}
+              </div>
+              {b.last ? (
+                <span className="hint">지난 수업({shortDate(b.last.date)}): {b.last.text}{' '}
+                  {!text ? <button type="button" className="link-btn" aria-label={`${b.name} 지난 진도 그대로 가져오기`} onClick={() => onChange(b.book_id, b.last.text)}>그대로 가져오기</button> : null}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+        <span className="hint">{withClass ? '반 진도와 함께 기록합니다.' : '적은 날은 반 진도 대신 이 진도로 기록합니다.'}</span>
+      </div>
+    </div>
+  );
+}
+
 function priorItemsForStudent(prior, studentId) {
   if (!prior) return [];
   const personal = (prior.personal_items_by_student && prior.personal_items_by_student[studentId]) || [];
@@ -101,8 +139,11 @@ function initialForm(d) {
         student_notice: l.student_notice || '',
         homework_replace_class: !!(todayReplace[s.student_id] || l.homework_replace_class === 'Y'),
         personal_homework: homeworkLines(todayPersonal[s.student_id]),
-        progress_own: l.progress_own === 'Y',
-        own_progress: l.progress_own === 'Y' ? l.progress || '' : '',
+        // One-text own progress; a student with 개별 교재 writes per book instead (own_books).
+        progress_own: l.progress_own === 'Y' && !LMS.bookProgressList(l.own_book_progress).length,
+        own_progress: l.progress_own === 'Y' && !LMS.bookProgressList(l.own_book_progress).length ? l.progress || '' : '',
+        own_books: Object.fromEntries((s.own_books || []).map((b) => [b.book_id,
+          (LMS.bookProgressList(l.own_book_progress).find((p) => p.book_id === b.book_id) || {}).text || ''])),
         test_own: l.test_own === 'Y',
         class_test_score: '',
         own_test_title: l.test_own === 'Y' ? l.test_title || '' : '',
@@ -253,6 +294,12 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   }, [form.checks, prior]);
 
   const setPersonalHomework = (sid, list) => setStudent(sid, 'personal_homework', list);
+  const setOwnBook = (sid, bookId, text) => setForm((f) => ({
+    ...f,
+    students: { ...f.students, [sid]: { ...f.students[sid], own_books: { ...f.students[sid].own_books, [bookId]: text } } }
+  }));
+  /** Books a student's own homework may use: the class's, then their 개별 교재. */
+  const personalBooks = (st) => [...(data.homework_books || []), ...(st.own_homework_books || [])];
 
   const homework = form.homework;
   const setHomework = (list) => setForm((f) => ({ ...f, homework: list }));
@@ -390,7 +437,10 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
             special_note: v.special_note,
             student_notice: v.student_notice,
             homework_replace_class: v.homework_replace_class ? 'Y' : '',
-            personal_homework: homeworkPayload(v.personal_homework, homeworkBooks)
+            personal_homework: homeworkPayload(v.personal_homework, personalBooks(st)),
+            ...((st.own_books || []).length ? {
+              own_book_progress: st.own_books.map((b) => ({ book_id: b.book_id, text: (v.own_books[b.book_id] || '').trim() }))
+            } : {})
           };
         })
       });
@@ -518,6 +568,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                       <Link href={`/students/${st.student_id}`}>{st.name}</Link>
                       {st.off_roster ? <span className="tag muted">명단 밖</span> : null}
                       {v.progress_own ? <span className="tag">개인 진도</span> : null}
+                      {(st.own_books || []).length ? <span className="tag">개별 교재</span> : null}
                       {form.session.test_on && v.test_own ? <span className="tag">다른 시험지</span> : null}
                       <Badges badges={st.badges} quiet />
                     </div>
@@ -553,7 +604,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                     <input value={v.special_note} data-nav="note" aria-label={`${st.name} 특이사항`} placeholder="특이사항 · 학생 피드백" onChange={(e) => setStudent(st.student_id, 'special_note', e.target.value)} />
                     {!v.progress_own || (form.session.test_on && !v.test_own && !absent) || !extra ? (
                       <span className="sr-links">
-                        {!v.progress_own ? <button type="button" className="link-btn" onClick={() => setOwnProgress(st.student_id, true)}>진도 다름</button> : null}
+                        {!v.progress_own && !(st.own_books || []).length ? <button type="button" className="link-btn" onClick={() => setOwnProgress(st.student_id, true)}>진도 다름</button> : null}
                         {form.session.test_on && !v.test_own && !absent ? <button type="button" className="link-btn" onClick={() => { clearErrorFor(st.name); setOwnTest(st.student_id, true); }}>다른 시험지</button> : null}
                         {!extra ? <button type="button" className="link-btn" onClick={() => setExtraOpen((o) => ({ ...o, [st.student_id]: true }))}>+ 개별 공지 · 개인 숙제</button> : null}
                       </span>
@@ -579,6 +630,9 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                       <button type="button" className="link-btn" onClick={() => setOwnProgress(st.student_id, false)}>반 진도로</button>
                     </div>
                   ) : null}
+                  {(st.own_books || []).length ? (
+                    <OwnBookProgress student={st} texts={v.own_books} onChange={(bookId, text) => setOwnBook(st.student_id, bookId, text)} />
+                  ) : null}
                   {extra ? <div className="sr-extra">
                     <input value={v.student_notice} aria-label={`${st.name} 개별 공지`} placeholder="개별 공지 (피드백과 별도)" onChange={(e) => setStudent(st.student_id, 'student_notice', e.target.value)} />
                     <div className="cluster">
@@ -600,7 +654,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                       </button>
                     </div>
                     {(v.personal_homework || []).length ? (
-                      <PersonalHomework name={st.name} books={homeworkBooks} lines={v.personal_homework} onChange={(list) => setPersonalHomework(st.student_id, list)} />
+                      <PersonalHomework name={st.name} books={personalBooks(st)} lines={v.personal_homework} onChange={(list) => setPersonalHomework(st.student_id, list)} />
                     ) : <span className="muted">반 공통 숙제만 냅니다.</span>}
                   </div> : null}
                 </div>

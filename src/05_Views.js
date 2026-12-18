@@ -555,6 +555,7 @@ LMS.createViews = function (ctx) {
         source_class_name: source ? source.class_name : '',
         active: active,
         removable: ctx.relRemovable ? ctx.relRemovable(r) : false,
+        own_textbooks: LMS.studentBooksOn(s, classId, today).map(function (b) { return b.name; }),
         other_classes: activeRels_(r.student_id, today).filter(function (o) {
           return LMS.toStr(o.class_id) !== LMS.toStr(classId);
         }).map(function (o) { return o.class_name; })
@@ -890,7 +891,21 @@ LMS.createViews = function (ctx) {
       last_lesson_date: lessons.length ? lessons[0].lesson_date : '',
       counseling: counseling.slice(0, 2),
       last_counsel_date: counseling.length ? counseling[0].counsel_date : '',
-      open_tasks: tasks
+      open_tasks: tasks,
+      own_textbooks: ownTextbooksView_(s, classes, lessons)
+    };
+  }
+
+  /** A student's 개별 교재 for the student screen: books with their class name and last progress, and units. */
+  function ownTextbooksView_(student, classes, lessons) {
+    var last = LMS.lastOwnBookProgress(lessons);
+    return {
+      books: LMS.studentTextbooks(student).map(function (b) {
+        var c = b.class_id ? LMS.findById(classes, 'class_id', b.class_id) : null;
+        return Object.assign({}, b, { class_name: b.class_id ? (c ? c.class_name : '') : '', last: last[b.book_id] || null });
+      }),
+      units: LMS.studentCurriculum(student),
+      class_books_too: LMS.studentBooksWithClass(student) ? 'Y' : ''
     };
   }
 

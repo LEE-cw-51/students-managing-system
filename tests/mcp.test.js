@@ -201,7 +201,7 @@ describe('mcp tool surfaces', () => {
     const openAi = toolDefinitions().map((d) => d.function.name);
     const anthropic = anthropicToolDefinitions().map((d) => d.name);
     const assistant = assistantTools().map((t) => t.name);
-    assert.equal(assistant.length, 16);
+    assert.equal(assistant.length, 18);
     assert.deepEqual(openAi, assistant);
     assert.deepEqual(anthropic, assistant);
     MCP_ONLY.forEach((n) => {
