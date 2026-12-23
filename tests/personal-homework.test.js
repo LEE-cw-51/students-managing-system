@@ -241,7 +241,7 @@ describe('schema version', () => {
     assert.equal(api.ensureSchema(), true);
     assert.equal(api.ensureSchema(), false);
     const Core = require('../src/00_Core.js');
-    assert.equal(Core.SCHEMA_VERSION, 10);
+    assert.equal(Core.SCHEMA_VERSION, 11);
     assert.equal(store.readTable('_Meta').find((m) => m.prefix === Core.SCHEMA_META_KEY).next_seq, Core.SCHEMA_VERSION);
   });
 

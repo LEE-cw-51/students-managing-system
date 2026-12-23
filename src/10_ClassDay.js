@@ -122,6 +122,13 @@ LMS.createClassDayRecording = function (ctx) {
         priorChecksByStudent[s.student_id] = map;
       });
     }
+    // Students who were 결석 the day the homework was given: they start ungraded, not at the default A.
+    var absentOnAssigned = {};
+    if (priorHomework) {
+      ctx.getLessons(priorDate, classId).forEach(function (l) {
+        if (LMS.toStr(l.attendance) === '결석') absentOnAssigned[LMS.toStr(l.student_id)] = true;
+      });
+    }
     var todayPersonalByStudent = {};
     var todayReplaceByStudent = {};
     students.forEach(function (s) {
@@ -160,6 +167,7 @@ LMS.createClassDayRecording = function (ctx) {
         items: (priorHomework.class_items || priorHomework.items.filter(LMS.isClassHomeworkItem)),
         personal_items_by_student: priorItemsByStudent,
         replace_by_student: priorReplaceByStudent,
+        absent_on_assigned: absentOnAssigned,
         from_legacy: priorHomework.from_legacy,
         has_checks: Object.keys(priorChecksByStudent).some(function (sid) {
           return Object.keys(priorChecksByStudent[sid]).some(function (itemId) {
@@ -265,6 +273,7 @@ LMS.createClassDayRecording = function (ctx) {
         test_difficulty: !tested ? '' : (ownPaper ? LMS.toStr(s.test_difficulty) : difficulty),
         test_own: ownPaper ? 'Y' : '',
         test_title: ownPaper ? LMS.toStr(s.test_title) : '',
+        // validateLessonInput turns a 결석 row's grade into the 결석 mark.
         assignment_completion: LMS.toStr(s.assignment_completion) || grade || '',
         concentration: absent ? 'ABSENT' : LMS.toStr(s.concentration),
         homework: LMS.joinHomeworkTitles(rowItems),

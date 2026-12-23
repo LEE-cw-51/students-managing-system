@@ -50,7 +50,7 @@ LMS.TABLES = {
     'assignment_completion', 'concentration', 'progress', 'homework',
     'special_note', 'student_notice', 'homework_replace_class', 'test_scope',
     'created_at', 'updated_at', 'progress_own', 'test_title', 'test_own', 'book_progress',
-    'assignment_before_v10', 'own_book_progress'
+    'assignment_before_v10', 'own_book_progress', 'assignment_before_absent'
   ],
   ClassSessionNotices: [
     'id', 'lesson_date', 'class_id', 'class_notice', 'created_at', 'updated_at'
@@ -102,7 +102,7 @@ LMS.TABLES = {
   ],
   HomeworkChecks: [
     'check_id', 'item_id', 'student_id', 'status',
-    'created_at', 'updated_at', 'status_before_v10'
+    'created_at', 'updated_at', 'status_before_v10', 'status_before_absent'
   ],
   AgentConversations: ['conversation_id', 'title', 'created_at', 'updated_at'],
   AgentMessages: ['message_id', 'conversation_id', 'role', 'content', 'proposal_id', 'created_at', 'client_turn_id'],
@@ -131,7 +131,7 @@ LMS.CLASS_TYPES = ['정규', '시험대비', '특강'];
 LMS.ASSIGNMENT_TYPES = ['정규', '임시'];
 LMS.EXAM_STATUS = ['준비', '진행', '종료', '취소'];
 LMS.SCHOOL_EXAM_TYPES = ['중간', '기말', '기타'];
-LMS.SCHEMA_VERSION = 10;
+LMS.SCHEMA_VERSION = 11;
 LMS.SCHEMA_META_KEY = 'SCHEMA';
 LMS.TEST_STATUS = ['미실시', '실시'];
 LMS.DIFFICULTY = ['상', '중', '하'];
@@ -141,6 +141,12 @@ LMS.ASSIGNMENT = ['A', 'B', 'C'];
 LMS.OLD_ASSIGNMENT = { D: 'B', E: 'C', F: 'C' };
 LMS.CONCENTRATION = ['A', 'B', 'C', 'D', 'ABSENT'];
 LMS.ATTENDANCE = ['출석', '결석'];
+/**
+ * Stored in place of a grade on a 결석 day: the lesson's assignment_completion and the homework checks
+ * that lesson would have graded. It is not a grade, so no rate, average or A·B·C count includes it.
+ */
+LMS.ABSENT_MARK = 'ABSENT';
+LMS.ABSENT_LABEL = '결석';
 LMS.REPORT_STATUS = ['임시', '확정'];
 LMS.COUNSEL_KIND = ['학생', '학부모'];
 LMS.MAKEUP_KIND = ['반', '학생'];
@@ -738,7 +744,13 @@ LMS.normalizeHomeworkReplaceClass = function (value) {
   return LMS.isHomeworkReplaceClass(value) ? 'Y' : '';
 };
 
-/** Letter stored on a homework check. Legacy 완료/미완료 map to A/C. */
+/** True for the 결석 mark of a lesson grade or homework check (LMS.ABSENT_MARK, or the word itself). */
+LMS.isAbsentMark = function (value) {
+  var raw = LMS.toStr(value).toUpperCase();
+  return raw === LMS.ABSENT_MARK || raw === LMS.ABSENT_LABEL;
+};
+
+/** Letter stored on a homework check. Legacy 완료/미완료 map to A/C. The 결석 mark is not a grade: ''. */
 LMS.homeworkGrade = function (value) {
   var raw = LMS.toStr(value);
   if (raw === '완료') return 'A';
@@ -1266,6 +1278,7 @@ LMS.assignmentCode = function (v) {
 };
 
 LMS.assignmentLabel = function (code, settings) {
+  if (LMS.isAbsentMark(code)) return LMS.ABSENT_LABEL;
   var c = LMS.assignmentCode(code);
   if (!c) return '-';
   settings = settings || {};
@@ -1481,10 +1494,12 @@ LMS.buildDailyReport = function (lesson, student, settings, classStats, classNot
   var lines = [
     '<' + LMS.formatKoreanDate(lesson.lesson_date) + '>',
     greeting,
-    '오늘 ' + name + ' 학생 학습 알림입니다.',
-    '',
-    '1. 테스트: ' + LMS.formatDailyTestLine(lesson)
+    '오늘 ' + name + ' 학생 학습 알림입니다.'
   ];
+  var absent = LMS.toStr(lesson.attendance) === '결석';
+  if (absent) lines.push('오늘 수업에 결석했습니다.');
+  lines.push('');
+  lines.push('1. 테스트: ' + (absent ? LMS.ABSENT_LABEL : LMS.formatDailyTestLine(lesson)));
 
   var scope = LMS.toStr(lesson.test_scope);
   if (scope) lines.push('   범위: ' + scope);
@@ -1493,8 +1508,8 @@ LMS.buildDailyReport = function (lesson, student, settings, classStats, classNot
     lines.push('   ' + LMS.formatClassTestStatsLine(classStats));
   }
 
-  lines.push('2. 과제 이행률: ' + LMS.assignmentLabel(lesson.assignment_completion, settings));
-  (itemGrades || []).forEach(function (item) {
+  lines.push('2. 과제 이행률: ' + (absent ? LMS.ABSENT_LABEL : LMS.assignmentLabel(lesson.assignment_completion, settings)));
+  (absent ? [] : (itemGrades || [])).forEach(function (item) {
     var grade = LMS.homeworkGrade(item && item.grade);
     var title = LMS.toStr(item && item.title);
     if (!grade || !title) return;
@@ -1560,7 +1575,7 @@ LMS.buildMonthlyReport = function (stats, student, settings) {
 
   lines.push('과제 이행률은 ' + LMS.ASSIGNMENT.map(function (g) {
     return g + ' ' + (stats['assignment_' + g] || 0) + '회';
-  }).join(', ') + '였습니다.');
+  }).join(', ') + (stats.absent_count ? ' (결석 ' + stats.absent_count + '회 제외)' : '') + '였습니다.');
   lines.push(LMS.concentrationSummary(stats));
 
   if (stats.progress_summary) {
@@ -2035,7 +2050,8 @@ LMS.validateLessonInput = function (data) {
   var difficulty = LMS.toStr(data.test_difficulty);
   if (difficulty) LMS.assertEnum(difficulty, LMS.DIFFICULTY, '난이도', true);
 
-  var assignment = LMS.assignmentCode(data.assignment_completion);
+  // A 결석 day has no grade of its own: it carries the 결석 mark whatever was sent.
+  var assignment = attendance === '결석' ? LMS.ABSENT_MARK : LMS.assignmentCode(data.assignment_completion);
   var concentration = LMS.toStr(data.concentration);
   if (concentration === '결석') concentration = 'ABSENT';
   if (concentration) LMS.assertEnum(concentration, LMS.CONCENTRATION, '수업 집중도', true);

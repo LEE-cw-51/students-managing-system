@@ -28,7 +28,8 @@ var OLD_AUTO_GRADES = [
 ];
 
 /**
- * ctx: table, saveTable, nextIds, checkedStatuses(lesson) → letters of the homework checked at it.
+ * ctx: table, saveTable, nextIds, checkedStatuses(lesson) → letters of the homework checked at it,
+ * syncAbsences(entries) → homework checks follow lesson attendance.
  * Callers run commands inside the service transaction.
  */
 LMS.createSchema = function (ctx) {
@@ -140,6 +141,28 @@ LMS.createSchema = function (ctx) {
     }));
   }
 
+  /**
+   * v11: a 결석 day carries the 결석 mark instead of a grade, on the lesson and on the homework checks
+   * it would have graded (they used to be saved as the default A). The old values stay in
+   * assignment_before_absent / status_before_absent. Safe to re-run.
+   */
+  function migrateToV11_() {
+    var absent = [];
+    var changed = false;
+    var lessons = table('Lessons').map(function (l) {
+      if (LMS.toStr(l.attendance) !== '결석') return l;
+      absent.push({ lesson: l, wasAbsent: false });
+      if (LMS.isAbsentMark(l.assignment_completion)) return l;
+      changed = true;
+      var out = Object.assign({}, l, { assignment_completion: LMS.ABSENT_MARK });
+      var old = LMS.assignmentCode(l.assignment_completion);
+      if (old) out.assignment_before_absent = old;
+      return out;
+    });
+    if (changed) saveTable('Lessons', lessons);
+    if (absent.length) ctx.syncAbsences(absent);
+  }
+
   /** Bring stored tables up to LMS.SCHEMA_VERSION. Returns true when anything ran. */
   function ensureSchema() {
     var version = schemaVersion_();
@@ -153,6 +176,7 @@ LMS.createSchema = function (ctx) {
     if (version < 8) migrateToV8_();
     if (version < 9) migrateToV9_();
     if (version < 10) migrateToV10_();
+    if (version < 11) migrateToV11_();
     var meta = table('_Meta');
     var row = LMS.findById(meta, 'prefix', LMS.SCHEMA_META_KEY);
     if (!row) {

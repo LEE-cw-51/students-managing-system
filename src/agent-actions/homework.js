@@ -213,7 +213,7 @@ var actions = {
         var prev = item.item_id ? session.checks.filter(function (k) {
           return hwStr_(k.item_id) === hwStr_(item.item_id) && hwStr_(k.student_id) === hwStr_(student.student_id);
         })[0] : null;
-        lines.push(student.name + ' 「' + item.title + '」 ' + (prev ? prev.status : '미확인') + ' → ' + (status || '미확인'));
+        lines.push(student.name + ' 「' + item.title + '」 ' + (prev ? (LMS.isAbsentMark(prev.status) ? LMS.ABSENT_LABEL : prev.status) : '미확인') + ' → ' + (status || '미확인'));
         var out = { student_id: student.student_id, title: hwStr_(item.title), status: status };
         if (item.item_id) out.item_id = hwStr_(item.item_id);
         return out;

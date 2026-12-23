@@ -332,12 +332,14 @@ LMS.createViews = function (ctx) {
       roster.forEach(function (s) {
         var replace = replaceFlags[d + '|' + LMS.toStr(classId) + '|' + LMS.toStr(s.student_id)] || '';
         var effective = LMS.homeworkItemsForStudent(items, s.student_id, replace);
-        var cell = { done: 0, total: effective.length, checked: 0, missing: [], grades: [], letter: '', tone: 'muted', replace_class: !!replace };
+        var cell = { done: 0, total: effective.length, checked: 0, absent: 0, missing: [], grades: [], letter: '', tone: 'muted', replace_class: !!replace };
         var letters = [];
         effective.forEach(function (it) {
           var c = hw.checkByKey[LMS.toStr(it.item_id) + '|' + LMS.toStr(s.student_id)];
           var grade = c ? LMS.homeworkGrade(c.status) : '';
-          cell.grades.push({ title: it.title, grade: grade, tone: LMS.homeworkGradeTone(grade) });
+          var away = !!c && LMS.isAbsentMark(c.status);
+          if (away) cell.absent += 1;
+          cell.grades.push({ title: it.title, grade: away ? LMS.ABSENT_LABEL : grade, tone: LMS.homeworkGradeTone(grade), absent: away });
           if (!grade) return;
           cell.checked += 1;
           letters.push(grade);
@@ -1021,7 +1023,7 @@ LMS.createViews = function (ctx) {
         homework_replace_class: replace,
         items: effective.map(function (it) {
           var check = checks[LMS.toStr(it.item_id)];
-          var status = check ? (LMS.homeworkGrade(check.status) || '미확인') : '미확인';
+          var status = check ? (LMS.homeworkGrade(check.status) || (LMS.isAbsentMark(check.status) ? LMS.ABSENT_LABEL : '미확인')) : '미확인';
           return {
             item_id: LMS.toStr(it.item_id),
             book_id: LMS.toStr(it.book_id),
@@ -1029,7 +1031,7 @@ LMS.createViews = function (ctx) {
             sort_order: Number(it.sort_order || 0),
             scope: LMS.isClassHomeworkItem(it) ? 'class' : 'student',
             status: status,
-            tone: LMS.homeworkGradeTone(status === '미확인' ? '' : status)
+            tone: LMS.homeworkGradeTone(status)
           };
         })
       };
@@ -1040,7 +1042,7 @@ LMS.createViews = function (ctx) {
     var missing = [];
     rows.forEach(function (r) {
       r.items.forEach(function (it) {
-        if (it.status !== '미확인' && !LMS.isHomeworkDone(it.status)) {
+        if (LMS.homeworkGrade(it.status) && !LMS.isHomeworkDone(it.status)) {
           missing.push({ date: r.date, class_name: r.class_name, title: it.title });
         }
       });

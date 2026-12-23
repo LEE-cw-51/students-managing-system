@@ -237,7 +237,9 @@ describe('reports and stats', () => {
     const batch = api.generateDailyReports('2026-09-14', c.class_id);
     assert.equal(batch.class_test_average.test_count, 0);
     assert.equal(batch.class_test_average.test_average_display, '-');
-    assert.match(batch.reports[0].text, /1\. 테스트: 미실시/);
+    assert.match(batch.reports[0].text, /오늘 수업에 결석했습니다\./);
+    assert.match(batch.reports[0].text, /1\. 테스트: 결석/);
+    assert.match(batch.reports[0].text, /2\. 과제 이행률: 결석/);
     assert.doesNotMatch(batch.reports[0].text, /출석:/);
     assert.doesNotMatch(batch.reports[0].text, /반 평균/);
     assert.doesNotMatch(batch.reports[0].text, /집중도:/);
