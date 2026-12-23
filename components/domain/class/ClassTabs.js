@@ -142,9 +142,14 @@ function PlanLine({ label, plan }) {
 
 // ---------------------------------------------------------------- 숙제
 
+/** What a homework cell reads: its letter, 결석 when every item of it carries the 결석 mark, or 미입력. */
+const hwCellText = (cell) => (cell.checked ? cell.letter : (cell.absent ? '결석' : '미입력'));
+/** A cell whose items are all 결석: the student owed nothing that day. */
+const hwAway = (cell) => !!cell.absent && cell.absent >= cell.total;
+
 function HwCell({ cell, who, open, onToggle }) {
   if (!cell) return <span className="muted">-</span>;
-  const text = cell.checked ? cell.letter : '미입력';
+  const text = hwCellText(cell);
   return (
     <button type="button" className={'hw-cell ' + (cell.tone || 'muted')} aria-haspopup="dialog" aria-expanded={open}
       aria-label={`${who} ${text}, 항목별 등급 보기`} onClick={(e) => onToggle(e.currentTarget)}>{text}</button>
@@ -234,7 +239,7 @@ export function HomeworkTab({ classId }) {
     <div className="stack">
       <div className="split">
         <RangePicker value={range} onChange={(v) => { setOpen(null); setRange(v); }} />
-        <span className="muted hw-legend desktop-only">A 잘함(완료) · B 보통 · C 미흡 · 미입력 = 아직 확인 안 함</span>
+        <span className="muted hw-legend desktop-only">A 잘함(완료) · B 보통 · C 미흡 · 미입력 = 아직 확인 안 함 · 결석 = 확인하는 날 결석(통계에서 제외)</span>
       </div>
       <Async state={state}>
         {(data) => data.rows.length ? (
@@ -278,7 +283,8 @@ export function HomeworkTab({ classId }) {
             <ul className="hw-cards">
               {data.rows.map((r) => {
                 const cells = data.students.map((s) => ({ s, cell: r.cells[s.student_id] })).filter((x) => x.cell);
-                const missing = cells.filter((x) => !x.cell.checked || x.cell.done < x.cell.total);
+                const away = cells.filter((x) => hwAway(x.cell));
+                const missing = cells.filter((x) => !hwAway(x.cell) && (!x.cell.checked || x.cell.done < x.cell.total - (x.cell.absent || 0)));
                 return (
                   <li key={r.date} className="hw-card">
                     <div className="hw-card-head"><strong>{shortDate(r.date)} 낸 숙제</strong><span className="muted">{r.checked ? `완료율 ${percent(r.rate)} · 평균 ${pointsLabel(r.average)}` : '확인 전'}</span></div>
@@ -289,11 +295,11 @@ export function HomeworkTab({ classId }) {
                           <div className="hw-card-missing">
                             <span className="hint">미완료(A 아님) · 미입력</span>
                             {missing.map(({ s, cell }) => (
-                              <Link key={s.student_id} href={`/students/${s.student_id}?tab=homework`}>{s.name} <span className={'hw-cell ' + (cell.tone || 'muted')}>{cell.checked ? cell.letter : '미입력'}</span></Link>
+                              <Link key={s.student_id} href={`/students/${s.student_id}?tab=homework`}>{s.name} <span className={'hw-cell ' + (cell.tone || 'muted')}>{hwCellText(cell)}</span></Link>
                             ))}
                           </div>
                         ) : null}
-                        <span>완료(모두 A) {cells.length - missing.length}명</span>
+                        <span>완료(모두 A) {cells.length - missing.length - away.length}명{away.length ? ` · 결석 ${away.length}명` : ''}</span>
                         {checkLink(r.date)}
                       </>
                     ) : <span className="muted">다음 수업에서 확인합니다.</span>}

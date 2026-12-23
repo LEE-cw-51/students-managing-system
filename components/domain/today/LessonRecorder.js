@@ -119,11 +119,13 @@ function initialForm(d) {
       memo: ses.memo || ''
     },
     // Nothing graded for this student yet → start every item at A. Other students' grades stay put.
+    // A student who was 결석 the day it was given starts ungraded: they may not have the homework.
     checks: priorReady ? Object.fromEntries(d.students.map((s) => {
       const items = priorItemsForStudent(prior, s.student_id);
       const stored = (prior.checks_by_student && prior.checks_by_student[s.student_id]) || {};
       const any = items.some((it) => stored[it.item_id]);
-      return [s.student_id, Object.fromEntries(items.map((it) => [it.item_id, any ? (stored[it.item_id] || '') : 'A']))];
+      const start = prior.absent_on_assigned && prior.absent_on_assigned[s.student_id] ? '' : 'A';
+      return [s.student_id, Object.fromEntries(items.map((it) => [it.item_id, any ? (stored[it.item_id] || '') : start]))];
     })) : {},
     homework: homeworkLines(d.today_homework && d.today_homework.items),
     plan_done: d.daily_plan ? d.daily_plan.done_status || '' : '',
@@ -134,7 +136,7 @@ function initialForm(d) {
         test_score: l.test_status === '실시' && l.test_score !== '' && l.test_score !== null ? String(l.test_score) : '',
         concentration: l.concentration && l.concentration !== 'ABSENT' ? l.concentration : '',
         // With prior homework the grade follows the checks unless the teacher picks one.
-        assignment_manual: priorReady ? '' : (l.assignment_completion || ''),
+        assignment_manual: priorReady || LMS.isAbsentMark(l.assignment_completion) ? '' : (l.assignment_completion || ''),
         special_note: l.special_note || '',
         student_notice: l.student_notice || '',
         homework_replace_class: !!(todayReplace[s.student_id] || l.homework_replace_class === 'Y'),
@@ -281,6 +283,8 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
     ...f,
     checks: Object.fromEntries(Object.entries(f.checks).map(([id, m]) => {
       if (sid !== null && sid !== id) return [id, m];
+      // 결석 students are not graded today; their cells are locked.
+      if (f.students[id] && f.students[id].attendance === '결석') return [id, m];
       const items = priorItemsForStudent(prior, id);
       return [id, Object.fromEntries(items.map((it) => [it.item_id, grade]))];
     }))
@@ -578,7 +582,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                         {['출석', '결석'].map((a) => <button key={a} type="button" className={'chip' + (a === '결석' ? ' danger' : '')} aria-pressed={v.attendance === a} onClick={() => setStudent(st.student_id, 'attendance', a)}>{a}</button>)}
                       </div>
                     </div>
-                    {absent ? <span className="muted sr-absent">결석 — 점수·집중도 입력 안 함</span> : (
+                    {absent ? <span className="muted sr-absent">결석 — 점수·집중도·과제 입력 안 함</span> : (
                       <>
                         {form.session.test_on ? (
                           <div className="sr-field">
@@ -593,12 +597,12 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                           <span className="sr-label">집중도</span>
                           <Chips value={v.concentration} options={CONC} label={`${st.name} 집중도`} nav="conc" onChange={(x) => setStudent(st.student_id, 'concentration', x)} />
                         </div>
+                        <div className="sr-field sr-grade">
+                          <span className="sr-label">과제{!v.assignment_manual && grade ? ' (자동)' : ''}</span>
+                          <Chips value={grade} options={ASSIGN} label={`${st.name} 과제 이행`} nav="assign" onChange={(x) => setStudent(st.student_id, 'assignment_manual', x)} />
+                        </div>
                       </>
                     )}
-                    <div className="sr-field sr-grade">
-                      <span className="sr-label">과제{!v.assignment_manual && grade ? ' (자동)' : ''}</span>
-                      <Chips value={grade} options={ASSIGN} label={`${st.name} 과제 이행`} nav="assign" onChange={(x) => setStudent(st.student_id, 'assignment_manual', x)} />
-                    </div>
                   </div>
                   <div className="sr-sub">
                     <input value={v.special_note} data-nav="note" aria-label={`${st.name} 특이사항`} placeholder="특이사항 · 학생 피드백" onChange={(e) => setStudent(st.student_id, 'special_note', e.target.value)} />
@@ -679,7 +683,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         </div>
         {hasPriorHomework ? (priorOpen ? (
           <div id="rec-prior">
-            {!prior.has_checks ? <p className="hint" style={{ marginTop: 0 }}>아직 확인 전이라 모두 A로 채워 두었습니다. 항목마다 A(잘함)·B(보통)·C(미흡)를 고르면 평균으로 계산한 과제 등급이 학생별 기록의 과제 칸에 표시됩니다.</p> : null}
+            {!prior.has_checks ? <p className="hint" style={{ marginTop: 0 }}>아직 확인 전이라 모두 A로 채워 두었습니다. 오늘 결석한 학생은 결석으로 기록하고, 숙제를 낸 날 결석한 학생은 비워 두었습니다. 항목마다 A(잘함)·B(보통)·C(미흡)를 고르면 평균으로 계산한 과제 등급이 학생별 기록의 과제 칸에 표시됩니다.</p> : null}
             <div className="table-wrap">
               <table className="data-table check-table stack-mobile">
                 <thead>
@@ -694,15 +698,22 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                   {data.students.map((st) => {
                     const replace = !!(prior.replace_by_student && prior.replace_by_student[st.student_id]);
                     const personal = ((prior.personal_items_by_student && prior.personal_items_by_student[st.student_id]) || []).filter((it) => it.item_id);
+                    const absentToday = form.students[st.student_id].attendance === '결석';
+                    const absentThen = !!(prior.absent_on_assigned && prior.absent_on_assigned[st.student_id]);
                     return (
                       <tr key={st.student_id}>
                         <td className="primary">
                           <strong>{st.name}</strong>
                           {replace ? <span className="tag muted" style={{ marginLeft: 6 }}>반 숙제 제외</span> : null}
+                          {absentToday ? <span className="tag danger" style={{ marginLeft: 6 }}>오늘 결석</span> : null}
+                          {absentThen && !absentToday ? <span className="tag muted" style={{ marginLeft: 6 }}>숙제 낸 날 결석</span> : null}
                         </td>
                         {priorClassItems.map((it) => {
                           if (replace) {
                             return <td key={it.item_id} className="center muted" data-label={it.title}>—</td>;
+                          }
+                          if (absentToday) {
+                            return <td key={it.item_id} className="center muted" data-label={it.title}>결석</td>;
                           }
                           const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
                           return (
@@ -718,7 +729,8 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                                 const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
                                 return (
                                   <label key={it.item_id} className="check-label" style={{ margin: 0 }}>
-                                    <GradeSelect value={grade} label={`${st.name} ${it.title}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
+                                    {absentToday ? <span className="muted">결석</span>
+                                      : <GradeSelect value={grade} label={`${st.name} ${it.title}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />}
                                     <span>{it.title} <span className="tag muted">개인</span></span>
                                   </label>
                                 );
@@ -726,7 +738,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                             </div>
                           ) : <span className="muted">—</span>}
                         </td>
-                        <td className="check-all"><button type="button" className="link-btn" onClick={() => setAllChecks(st.student_id, 'A')}>모두 A</button></td>
+                        <td className="check-all">{absentToday ? null : <button type="button" className="link-btn" onClick={() => setAllChecks(st.student_id, 'A')}>모두 A</button>}</td>
                       </tr>
                     );
                   })}

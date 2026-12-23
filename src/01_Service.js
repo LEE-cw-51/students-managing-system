@@ -207,7 +207,8 @@ LMS.createService = function (store) {
     nextIds: nextIds,
     requireClass: requireClass,
     requireStudent: requireStudent,
-    sessionSync: sessionSync
+    sessionSync: sessionSync,
+    onAbsencesSaved: function (entries) { homework.syncAbsences(entries); }
   });
 
   homework = LMS.createHomework({
@@ -302,7 +303,8 @@ LMS.createService = function (store) {
     table: table,
     saveTable: saveTable,
     nextIds: nextIds,
-    checkedStatuses: homework.checkedStatuses
+    checkedStatuses: homework.checkedStatuses,
+    syncAbsences: homework.syncAbsences
   });
 
   var shell = LMS.createShell({

@@ -19,7 +19,7 @@ var LESSON_PARAMS = {
   test_score: { type: 'number', description: '테스트 점수 (실시일 때)' },
   test_max_score: { type: 'number', description: '테스트 만점 (비우면 그날 반 기록의 만점)' },
   test_difficulty: { type: 'string', enum: LMS.DIFFICULTY, description: '테스트 난이도' },
-  assignment_completion: { type: 'string', enum: LMS.ASSIGNMENT, description: '과제 이행 등급 (A 잘함, B 보통, C 미흡(안 한 숙제 포함))' },
+  assignment_completion: { type: 'string', enum: LMS.ASSIGNMENT, description: '과제 이행 등급 (A 잘함, B 보통, C 미흡(안 한 숙제 포함)). 결석이면 등급 대신 결석으로 기록되고 그날 확인하는 숙제도 결석이 됩니다.' },
   concentration: { type: 'string', enum: LMS.CONCENTRATION, description: '수업 집중도 A–D, 결석이면 ABSENT' },
   special_note: { type: 'string', description: '특이사항' },
   student_notice: { type: 'string', description: '학생·학부모 전달사항' }

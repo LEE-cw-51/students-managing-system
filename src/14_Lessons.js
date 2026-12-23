@@ -194,6 +194,32 @@ LMS.createLessons = function (ctx) {
     return input;
   }
 
+  /**
+   * Settle the grade of a row about to be stored against its attendance, given the stored row.
+   * Turning 결석 keeps the grade it had in assignment_before_absent; turning 출석 again without a new
+   * grade takes it back. Returns whether the stored row was 결석.
+   */
+  function settleAbsentGrade_(row, prev) {
+    var wasAbsent = !!prev && LMS.toStr(prev.attendance) === '결석';
+    if (LMS.toStr(row.attendance) === '결석') {
+      var before = prev ? LMS.assignmentCode(prev.assignment_completion) : '';
+      if (!wasAbsent && before) row.assignment_before_absent = before;
+      row.assignment_completion = LMS.ABSENT_MARK;
+    } else {
+      if (LMS.isAbsentMark(row.assignment_completion)) row.assignment_completion = '';
+      if (wasAbsent) {
+        if (!row.assignment_completion) row.assignment_completion = LMS.assignmentCode(prev.assignment_before_absent);
+        row.assignment_before_absent = '';
+      }
+    }
+    return wasAbsent;
+  }
+
+  /** Tell the homework module which lessons changed attendance, so its checks follow. */
+  function absencesSaved_(entries) {
+    if (ctx.onAbsencesSaved && entries.length) ctx.onAbsencesSaved(entries);
+  }
+
   function saveLessonsBatch(payload) {
     var list;
     var classNotice;
@@ -241,6 +267,7 @@ LMS.createLessons = function (ctx) {
     var idPos = 0;
     var ts = ctx.now();
     var saved = [];
+    var absences = [];
     validated.forEach(function (row, i) {
       var key = LMS.lessonKey(row.lesson_date, row.student_id, row.class_id);
       var existingIndex = index[key];
@@ -260,6 +287,7 @@ LMS.createLessons = function (ctx) {
           merged.test_own = '';
           merged.test_title = '';
         }
+        absences.push({ lesson: merged, wasAbsent: settleAbsentGrade_(merged, prev) });
         lessons[existingIndex] = merged;
         saved.push(merged);
       } else {
@@ -268,12 +296,14 @@ LMS.createLessons = function (ctx) {
           created_at: ts,
           updated_at: ts
         });
+        absences.push({ lesson: created, wasAbsent: settleAbsentGrade_(created, null) });
         index[key] = lessons.length;
         lessons.push(created);
         saved.push(created);
       }
     });
     saveTable('Lessons', lessons);
+    absencesSaved_(absences);
     // Paper-adjusted inputs, so a stale own-paper value never becomes the class record.
     sessionSync.afterLessonsSaved(prepared, saved);
     if (classNotice !== undefined && saved.length) {
@@ -288,7 +318,10 @@ LMS.createLessons = function (ctx) {
     return saveLessonsBatch([data])[0];
   }
 
-  /** Change only attendance. Scores, homework, progress and notes stay as they are. */
+  /**
+   * Change only attendance. Scores, progress and notes stay as they are; the grade and the homework
+   * checks of that day follow the attendance (결석 mark, or back to what they were).
+   */
   function updateLessonAttendance(data) {
     data = data || {};
     var id = LMS.toStr(data.lesson_id);
@@ -299,9 +332,12 @@ LMS.createLessons = function (ctx) {
     var row = LMS.findById(lessons, 'lesson_id', id);
     if (!row) throw new Error('수업 기록을 찾을 수 없습니다.');
     if (LMS.toStr(row.attendance) !== attendance) {
+      var before = Object.assign({}, row);
       row.attendance = attendance;
+      var wasAbsent = settleAbsentGrade_(row, before);
       row.updated_at = ctx.now();
       saveTable('Lessons', lessons);
+      absencesSaved_([{ lesson: row, wasAbsent: wasAbsent }]);
     }
     return row;
   }
@@ -327,8 +363,11 @@ LMS.createLessons = function (ctx) {
     }
     if (data.test_max_score !== undefined) raw.test_max_score = input.test_max_score;
     if (data.test_difficulty !== undefined) raw.test_difficulty = input.test_difficulty;
+    var before = Object.assign({}, prev);
     prev = Object.assign(prev, merged, { updated_at: ctx.now(), lesson_id: prev.lesson_id, created_at: prev.created_at });
+    var wasAbsent = settleAbsentGrade_(prev, before);
     saveTable('Lessons', lessons);
+    absencesSaved_([{ lesson: prev, wasAbsent: wasAbsent }]);
     // Progress / homework / difficulty are class values: an edit on one row edits the class record.
     sessionSync.afterLessonsSaved([raw], [prev]);
     return LMS.findById(table('Lessons'), 'lesson_id', prev.lesson_id) || prev;
