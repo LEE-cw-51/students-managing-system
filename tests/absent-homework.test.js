@@ -125,6 +125,33 @@ describe('결석한 날의 숙제 기록', () => {
     assert.equal(ctx.api.getStudentHomework(ctx.away.student_id, MONTH).rate, 0);
   });
 
+  it('takes the grade of what was graded meanwhile when the day turns 출석 again', () => {
+    const ctx = setup();
+    saveDay(ctx, '결석');
+    ctx.api.saveHomeworkChecks({
+      lesson_date: GIVEN, class_id: ctx.cls.class_id,
+      checks: [{ student_id: ctx.away.student_id, item_id: ctx.items[0].item_id, status: 'B' }]
+    });
+    ctx.api.updateLessonAttendance({ lesson_id: lessonOf(ctx, ctx.away).lesson_id, attendance: '출석' });
+    assert.deepEqual(checksOf(ctx, ctx.away), ['B', '']);
+    assert.equal(lessonOf(ctx, ctx.away).assignment_completion, 'B');
+  });
+
+  it('marks homework items added afterwards for a student who was 결석 when they were checked', () => {
+    const ctx = setup();
+    saveDay(ctx, '결석');
+    const items = ctx.api.saveSessionHomework({
+      lesson_date: GIVEN, class_id: ctx.cls.class_id,
+      items: ctx.items.map((it) => ({ item_id: it.item_id, title: it.title })).concat([{ title: 'p3' }])
+    }).items;
+    assert.equal(items.length, 3);
+    const statusOf = (student) => ctx.store.readTable('HomeworkChecks')
+      .filter((c) => c.item_id === items[2].item_id && c.student_id === student.student_id).map((c) => c.status);
+    assert.deepEqual(statusOf(ctx.away), ['ABSENT']);
+    assert.deepEqual(statusOf(ctx.here), []);
+    assert.deepEqual(checksOf(ctx, ctx.here), ['A', 'A']);
+  });
+
   it('refuses the mark as a hand-entered grade', () => {
     const ctx = setup();
     assert.throws(() => ctx.api.saveHomeworkChecks({

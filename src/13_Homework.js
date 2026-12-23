@@ -158,6 +158,7 @@ LMS.createHomework = function (ctx) {
     saveTable('HomeworkItems', others.concat(saved));
     sessionSync.afterHomeworkChanged(date, classId);
     regradeCheckedLesson_(date, classId, existing, oldChecks);
+    markAbsentOnNewItems_(date, classId);
     return saved;
   }
 
@@ -459,6 +460,10 @@ LMS.createHomework = function (ctx) {
    */
   function syncAbsences(entries) {
     var rows = table('HomeworkChecks');
+    var byKey = {};
+    rows.forEach(function (r) { byKey[LMS.toStr(r.item_id) + '|' + LMS.toStr(r.student_id)] = r; });
+    var dropped = [];
+    var regrade = [];
     var changed = false;
     var ts = ctx.now();
     (entries || []).forEach(function (entry) {
@@ -471,20 +476,20 @@ LMS.createHomework = function (ctx) {
       var date = cls && LMS.isIsoDate(LMS.toStr(lesson.lesson_date)) ? priorLessonDate_(cls, lesson.lesson_date) : '';
       if (!date) return;
       var sid = LMS.toStr(lesson.student_id);
-      var ids = effectiveHomeworkItems_(sessionSync.homeworkItems(date, cls.class_id), date, cls.class_id, sid)
-        .map(function (it) { return LMS.toStr(it.item_id); }).filter(Boolean);
-      ids.forEach(function (itemId) {
-        var idx = -1;
-        for (var i = 0; i < rows.length; i++) {
-          if (LMS.toStr(rows[i].item_id) === itemId && LMS.toStr(rows[i].student_id) === sid) { idx = i; break; }
-        }
-        var row = idx === -1 ? null : rows[idx];
+      var items = effectiveHomeworkItems_(sessionSync.homeworkItems(date, cls.class_id), date, cls.class_id, sid)
+        .filter(function (it) { return LMS.toStr(it.item_id); });
+      items.forEach(function (it) {
+        var itemId = LMS.toStr(it.item_id);
+        var key = itemId + '|' + sid;
+        var row = byKey[key];
         if (nowAbsent) {
           if (!row) {
-            rows.push({
+            row = {
               check_id: ctx.nextIds('HWC', 1)[0], item_id: itemId, student_id: sid,
               status: LMS.ABSENT_MARK, created_at: ts, updated_at: ts
-            });
+            };
+            byKey[key] = row;
+            rows.push(row);
             changed = true;
           } else if (!LMS.isAbsentMark(row.status) && !(wasAbsent && LMS.homeworkGrade(row.status))) {
             row.status_before_absent = LMS.toStr(row.status);
@@ -499,14 +504,47 @@ LMS.createHomework = function (ctx) {
             row.status_before_absent = '';
             row.updated_at = ts;
           } else {
-            rows.splice(idx, 1);
+            dropped.push(row);
+            delete byKey[key];
           }
           changed = true;
         }
       });
+      // 출석 again with no grade of its own: the day takes the grade of what was graded meanwhile.
+      if (!nowAbsent && !LMS.toStr(lesson.assignment_completion)) {
+        regrade.push({ lesson_id: LMS.toStr(lesson.lesson_id), items: items, student_id: sid });
+      }
     });
+    if (dropped.length) rows = rows.filter(function (r) { return dropped.indexOf(r) === -1; });
     if (changed) saveTable('HomeworkChecks', rows);
+    if (regrade.length) {
+      var lessons = table('Lessons');
+      var lessonsChanged = false;
+      regrade.forEach(function (g) {
+        var grade = homeworkCompletionForStudent_(g.items, rows, g.student_id).grade;
+        var row = grade ? LMS.findById(lessons, 'lesson_id', g.lesson_id) : null;
+        if (!row || LMS.toStr(row.assignment_completion) || LMS.toStr(row.attendance) === '결석') return;
+        row.assignment_completion = grade;
+        lessonsChanged = true;
+      });
+      if (lessonsChanged) saveTable('Lessons', lessons);
+    }
     return changed;
+  }
+
+  /**
+   * After the homework items of `date` change: a student who was 결석 at the lesson that checked
+   * them gets the 결석 mark on the new items too, instead of an ungraded cell.
+   */
+  function markAbsentOnNewItems_(date, classId) {
+    var cls = LMS.findById(table('Classes'), 'class_id', classId);
+    var checkDate = cls ? checkingLessonDate_(cls, date) : '';
+    if (!checkDate) return;
+    var absent = table('Lessons').filter(function (l) {
+      return LMS.toStr(l.class_id) === LMS.toStr(classId) && LMS.toStr(l.lesson_date) === checkDate &&
+        LMS.toStr(l.attendance) === '결석';
+    }).map(function (l) { return { lesson: l, wasAbsent: true }; });
+    if (absent.length) syncAbsences(absent);
   }
 
   function saveHomeworkChecks(data) {

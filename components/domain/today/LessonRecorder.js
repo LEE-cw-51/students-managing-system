@@ -700,6 +700,10 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                     const personal = ((prior.personal_items_by_student && prior.personal_items_by_student[st.student_id]) || []).filter((it) => it.item_id);
                     const absentToday = form.students[st.student_id].attendance === '결석';
                     const absentThen = !!(prior.absent_on_assigned && prior.absent_on_assigned[st.student_id]);
+                    // A day already saved as 결석 may carry grades entered later; a day turned 결석 just now has none.
+                    const storedAbsent = !!st.lesson && st.lesson.attendance === '결석';
+                    const lateGrade = (it) => (storedAbsent ? ((prior.checks_by_student && prior.checks_by_student[st.student_id]) || {})[it.item_id] || '' : '');
+                    const absentCell = (it) => (lateGrade(it) ? `${lateGrade(it)} (나중에 확인)` : '결석');
                     return (
                       <tr key={st.student_id}>
                         <td className="primary">
@@ -713,7 +717,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                             return <td key={it.item_id} className="center muted" data-label={it.title}>—</td>;
                           }
                           if (absentToday) {
-                            return <td key={it.item_id} className="center muted" data-label={it.title}>결석</td>;
+                            return <td key={it.item_id} className="center muted" data-label={it.title}>{absentCell(it)}</td>;
                           }
                           const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
                           return (
@@ -729,7 +733,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                                 const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
                                 return (
                                   <label key={it.item_id} className="check-label" style={{ margin: 0 }}>
-                                    {absentToday ? <span className="muted">결석</span>
+                                    {absentToday ? <span className="muted">{absentCell(it)}</span>
                                       : <GradeSelect value={grade} label={`${st.name} ${it.title}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />}
                                     <span>{it.title} <span className="tag muted">개인</span></span>
                                   </label>
