@@ -58,7 +58,7 @@ function Workspace() {
                 <>
                   {telHref(s.parent_phone) ? <a className="btn secondary" href={telHref(s.parent_phone)}>학부모 전화</a> : null}
                   <button type="button" className="btn secondary" onClick={() => setEditing(true)}>정보 수정</button>
-                  <button type="button" className="btn secondary" onClick={() => setPurging(true)}>완전 파기…</button>
+                  {boot.owner ? <button type="button" className="btn secondary" onClick={() => setPurging(true)}>완전 파기…</button> : null}
                 </>
               )}
             />

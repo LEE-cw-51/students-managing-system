@@ -158,7 +158,8 @@ var CLASSES_BAG = {
 var SETTINGS_BAG = {
   getSettings: 'getSettings',
   saveSettings: 'saveSettings',
-  saveSetting: 'saveSetting'
+  saveSetting: 'saveSetting',
+  disconnectAllMcpConnections: 'disconnectAllMcpConnections'
 };
 
 /**
@@ -299,6 +300,7 @@ var CLASS_PLANS_PUBLIC = [
 ];
 
 var SETTINGS_PUBLIC = [
+  'disconnectAllMcpConnections',
   'saveSettings'
 ];
 
@@ -331,8 +333,25 @@ function publicApiNames() {
     .concat(AGENT_PUBLIC);
 }
 
+/**
+ * Public names only the workspace's owner may call (docs/adr/0003-workspace-roles.md): they erase
+ * a student for good, change how the whole workspace behaves, or cut the Claude connector off.
+ * Every other public name is open to any member. /api/[name] checks this list before it runs a call.
+ */
+var OWNER_ONLY = [
+  'disconnectAllMcpConnections',
+  'purgeStudent',
+  'revokeMcpConnection',
+  'saveSettings'
+];
+
+function ownerOnlyApiNames() {
+  return OWNER_ONLY.slice();
+}
+
 module.exports = {
   pickDomain: pickDomain,
+  ownerOnlyApiNames: ownerOnlyApiNames,
   ASSIGNMENTS_BAG: ASSIGNMENTS_BAG,
   EXAM_PERIODS_BAG: EXAM_PERIODS_BAG,
   MAKEUP_BAG: MAKEUP_BAG,

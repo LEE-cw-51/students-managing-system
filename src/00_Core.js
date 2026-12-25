@@ -184,6 +184,17 @@ LMS.DEFAULT_SETTINGS = {
   real_name_ai_at: ''
 };
 
+/**
+ * Settings the settings screen may save (saveSettings). Every other key is written by the server only:
+ * real_name_ai_at, mcp_token_version.
+ */
+LMS.EDITABLE_SETTINGS = [
+  'academy_name', 'teacher_name', 'contact',
+  'report_greeting', 'report_closing',
+  'assignment_A', 'assignment_B', 'assignment_C',
+  'mcp_write_mode', 'real_name_ai'
+];
+
 /** True only when a Settings value (or the settings map) turns real-name AI sending on. */
 LMS.realNameAiOn = function (valueOrSettings) {
   var v = valueOrSettings && typeof valueOrSettings === 'object' ? valueOrSettings.real_name_ai : valueOrSettings;
