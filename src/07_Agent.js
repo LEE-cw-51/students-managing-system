@@ -26,6 +26,37 @@ LMS.AGENT_SOURCE_MCP = 'mcp';
 LMS.AGENT_SOURCE_ASSISTANT = 'assistant';
 // Connector turns start with this; rows saved before `source` existed are told apart by it.
 LMS.MCP_MESSAGE_PREFIX = '[Claude 커넥터]';
+// What the AI reads in place of counseling text, of a change line that quotes stored text, and of a
+// phone number, unless the workspace allowed real names (Settings real_name_ai).
+LMS.COUNSELING_OMITTED = '(상담 원문은 외부 AI에 보내지 않습니다)';
+LMS.AI_CHANGE_OMITTED = '(변경 내용은 외부 AI에 보내지 않습니다)';
+LMS.PHONE_OMITTED = '(전화번호 생략)';
+// Write tools whose change line can quote counseling text or a phone number. Their previews always
+// give ai_text, the line the AI may read; a stored call of one of them without it was saved before
+// ai_text existed and goes out with no detail.
+LMS.AGENT_AI_LINE_TOOLS = ['create_counseling', 'update_counseling', 'delete_counseling', 'update_task_status', 'update_student'];
+
+/** Text with Korean phone numbers (mobile, +82, area code with hyphens) replaced by LMS.PHONE_OMITTED. */
+LMS.maskPhones = function (value) {
+  return LMS.toStr(value)
+    .replace(/(?<![\d-])(?:\+82[-\s]?1[016789]|01[016789])[-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)/g, LMS.PHONE_OMITTED)
+    .replace(/(?<![\d-])0(?:2|[3-6]\d)[-)]\s?\d{3,4}-\d{4}(?!\d)/g, LMS.PHONE_OMITTED);
+};
+
+/**
+ * The line of one proposed change as the AI may read it when real names are off.
+ * call: { tool, label, text, ai_text } (a preview with its tool, or a stored proposal call).
+ */
+LMS.agentChangeForAi = function (call) {
+  var c = call || {};
+  var line = LMS.toStr(c.ai_text);
+  if (!line) {
+    line = LMS.AGENT_AI_LINE_TOOLS.indexOf(LMS.toStr(c.tool)) >= 0
+      ? (LMS.toStr(c.label) || '변경') + ' ' + LMS.AI_CHANGE_OMITTED
+      : LMS.toStr(c.text);
+  }
+  return LMS.maskPhones(line);
+};
 // Applying or rejecting a proposal already settled some other way (applied, rejected, failed).
 LMS.AGENT_PROPOSAL_SETTLED = 'AGENT_PROPOSAL_SETTLED';
 // Error codes the API passes to the browser (lib/api-error.js maps them to HTTP statuses).
@@ -126,13 +157,27 @@ LMS.createAgent = function (ctx) {
   }
 
   /** Server-only: the last messages of a conversation as model history ({ role, content }). */
-  function getAgentHistory(conversationId, limit) {
+  /**
+   * forAi: real names are off, so a turn the Claude connector put up is given as the lines the AI
+   * may read (LMS.agentChangeForAi) and not as the stored message, which quotes the change in full
+   * for the teacher.
+   */
+  function getAgentHistory(conversationId, limit, forAi) {
     if (!conversationId) return [];
     var conv = LMS.findById(table('AgentConversations'), 'conversation_id', conversationId);
     if (!conv) throw conversationNotFound_();
     var proposals = table('AgentProposals');
-    return conversationMessages(conversationId).slice(-(limit || LMS.AGENT_HISTORY_LIMIT)).map(function (m) {
+    var all = conversationMessages(conversationId);
+    var from = Math.max(0, all.length - (limit || LMS.AGENT_HISTORY_LIMIT));
+    return all.slice(from).map(function (m, i) {
       var content = LMS.toStr(m.content);
+      if (forAi && m.role !== 'assistant' && content.indexOf(LMS.MCP_MESSAGE_PREFIX) === 0) {
+        // The proposal hangs on the reply saved with this message.
+        var reply = all[from + i + 1];
+        var put = reply && reply.proposal_id ? LMS.findById(proposals, 'proposal_id', reply.proposal_id) : null;
+        var lines = put && Array.isArray(put.calls) ? put.calls.map(LMS.agentChangeForAi) : [LMS.AI_CHANGE_OMITTED];
+        content = LMS.MCP_MESSAGE_PREFIX + ' ' + lines.join('\n');
+      }
       var p = m.proposal_id ? LMS.findById(proposals, 'proposal_id', m.proposal_id) : null;
       if (p) content += '\n[변경 제안 ' + p.proposal_id + ' 상태: ' + p.status + ']';
       return { role: m.role === 'assistant' ? 'assistant' : 'user', content: content };
@@ -317,7 +362,11 @@ LMS.createAgent = function (ctx) {
     var calls = (Array.isArray(data.calls) ? data.calls : []).map(function (c) {
       // Attached preview wins: AI write turns preview once upstream (ai-propose).
       var preview = c.preview ? c.preview : previewAgentAction(c.tool, c.args);
-      return { tool: c.tool, label: LMS.agentActions.get(c.tool).label, args: preview.args, target: preview.target, before: preview.before, after: preview.after, text: preview.text };
+      var call = { tool: c.tool, label: LMS.agentActions.get(c.tool).label, args: preview.args, target: preview.target, before: preview.before, after: preview.after, text: preview.text };
+      // The line the AI may read, kept only where it differs from the teacher's (LMS.agentChangeForAi).
+      if (preview.ai_text && preview.ai_text !== preview.text) call.ai_text = LMS.toStr(preview.ai_text);
+      else if (LMS.AGENT_AI_LINE_TOOLS.indexOf(LMS.toStr(c.tool)) >= 0) call.ai_text = LMS.toStr(preview.text);
+      return call;
     });
     if (calls.length) {
       var proposals = table('AgentProposals');
@@ -452,7 +501,7 @@ LMS.createAgent = function (ctx) {
         title: conv ? LMS.toStr(conv.title) : '',
         created_at: p.created_at,
         calls: (Array.isArray(p.calls) ? p.calls : []).map(function (c) {
-          return { tool: LMS.toStr(c.tool), label: LMS.toStr(c.label), text: LMS.toStr(c.text) };
+          return { tool: LMS.toStr(c.tool), label: LMS.toStr(c.label), text: LMS.toStr(c.text), ai_text: LMS.agentChangeForAi(c) };
         })
       };
     });

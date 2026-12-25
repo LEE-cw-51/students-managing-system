@@ -257,12 +257,16 @@ var actions = {
       var changes = stuPickFields_(args);
       var input = LMS.validateStudentInput(Object.assign({}, row, changes), true);
       var diff = [];
+      var aiDiff = [];
       var out = { student_id: row.student_id };
       Object.keys(changes).forEach(function (k) {
         var next = k === 'enrollment_date' ? (input.enrollment_date || stuStr_(row.enrollment_date)) : input[k];
         if (stuStr_(row[k]) === next) return;
         out[k] = next;
-        diff.push(STU_FIELD_LABELS_[k] + ' ' + (stuShort_(row[k]) || '없음') + ' → ' + (stuShort_(next) || '없음'));
+        var line = STU_FIELD_LABELS_[k] + ' ' + (stuShort_(row[k]) || '없음') + ' → ' + (stuShort_(next) || '없음');
+        diff.push(line);
+        // The AI is told that a phone number changes, not the stored number or the new one.
+        aiDiff.push(k === 'student_phone' || k === 'parent_phone' ? STU_FIELD_LABELS_[k] + ' 변경 ' + LMS.PHONE_OMITTED : line);
       });
       if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
       if (args.sync_class_start && out.enrollment_date) out.sync_class_start = true;
@@ -273,7 +277,8 @@ var actions = {
         target: { student_id: row.student_id, student_name: stuStr_(row.name) },
         before: diff.join(', '),
         after: '',
-        text: stuStr_(row.name) + ' 정보 수정: ' + diff.join(', ') + note
+        text: stuStr_(row.name) + ' 정보 수정: ' + diff.join(', ') + note,
+        ai_text: stuStr_(row.name) + ' 정보 수정: ' + aiDiff.join(', ') + note
       };
     },
     run: function (svc, args) {

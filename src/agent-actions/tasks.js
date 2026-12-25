@@ -130,7 +130,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { student_id: input.student_id, student_name: name, date: input.counsel_date },
           before: '',
           after: input.content,
-          text: name + ' · ' + input.counsel_date + ' ' + input.kind + ' 상담 기록 추가' + (input.title ? ' 「' + input.title + '」' : '') + follow
+          text: name + ' · ' + input.counsel_date + ' ' + input.kind + ' 상담 기록 추가' + (input.title ? ' 「' + input.title + '」' : '') + follow,
+          ai_text: name + ' · ' + input.counsel_date + ' ' + input.kind + ' 상담 기록 추가 ' + LMS.COUNSELING_OMITTED + (input.follow_up_date ? ' (후속 할 일 ' + input.follow_up_date + ')' : '')
         };
       },
       run: function (svc, args) {
@@ -167,7 +168,9 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { student_id: LMS.toStr(task.student_id), student_name: who ? LMS.agentStudentName(svc.table, task.student_id) : '', date: LMS.toStr(task.due_date) },
           before: LMS.toStr(task.status),
           after: status,
-          text: who + '할 일 「' + LMS.toStr(task.title) + '」: ' + LMS.toStr(task.status) + ' → ' + status
+          text: who + '할 일 「' + LMS.toStr(task.title) + '」: ' + LMS.toStr(task.status) + ' → ' + status,
+          // A follow-up of a counseling note carries what the note says; the AI gets it without the title.
+          ai_text: who + (LMS.taskSource(task) === 'counseling' ? '상담 후속 할 일 ' + LMS.COUNSELING_OMITTED : '할 일 「' + LMS.toStr(task.title) + '」') + ': ' + LMS.toStr(task.status) + ' → ' + status
         };
       },
       run: function (svc, args) {
@@ -295,6 +298,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           return k === 'content' && s.length > 40 ? s.slice(0, 40) + '…' : s;
         });
         if (!changes.length) throw new Error('바뀌는 내용이 없습니다.');
+        var changed = NOTE_FIELDS.filter(function (k) { return LMS.toStr(note[k]) !== LMS.toStr(input[k]); }).map(function (k) { return NOTE_LABELS[k]; });
         var name = LMS.agentStudentName(svc.table, input.student_id);
         var follow = '';
         if (LMS.toStr(note.follow_up_date) && !input.follow_up_date) follow = ' (예정인 후속 할 일은 취소됩니다)';
@@ -304,7 +308,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { student_id: input.student_id, student_name: name, date: input.counsel_date },
           before: LMS.toStr(note.content),
           after: input.content,
-          text: name + ' · ' + LMS.toStr(note.counsel_date) + ' 상담 기록 수정: ' + changes.join(', ') + follow
+          text: name + ' · ' + LMS.toStr(note.counsel_date) + ' 상담 기록 수정: ' + changes.join(', ') + follow,
+          ai_text: name + ' · ' + LMS.toStr(note.counsel_date) + ' 상담 기록 수정 ' + LMS.COUNSELING_OMITTED + ': ' + changed.join(', ') + follow
         };
       },
       run: function (svc, args) {
@@ -332,7 +337,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { student_id: LMS.toStr(note.student_id), student_name: name, date: LMS.toStr(note.counsel_date) },
           before: LMS.toStr(note.content),
           after: '',
-          text: name + ' · ' + LMS.toStr(note.counsel_date) + ' ' + LMS.toStr(note.kind) + ' 상담 기록' + (note.title ? ' 「' + LMS.toStr(note.title) + '」' : '') + ' 삭제' + follow
+          text: name + ' · ' + LMS.toStr(note.counsel_date) + ' ' + LMS.toStr(note.kind) + ' 상담 기록' + (note.title ? ' 「' + LMS.toStr(note.title) + '」' : '') + ' 삭제' + follow,
+          ai_text: name + ' · ' + LMS.toStr(note.counsel_date) + ' ' + LMS.toStr(note.kind) + ' 상담 기록 삭제 ' + LMS.COUNSELING_OMITTED + (follow ? ', 후속 할 일(' + LMS.toStr(task.due_date) + ') 취소' : '')
         };
       },
       run: function (svc, args) {
