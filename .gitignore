@@ -36,3 +36,6 @@ out/
 .playwright-mcp/
 /lms-*.png
 
+
+# Written by `next dev` (upgrade reminders for coding agents)
+/AGENTS.md
