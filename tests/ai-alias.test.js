@@ -104,6 +104,29 @@ describe('alias book', () => {
     assert.equal(book.dealias('S3은 SCH2 학생, S10과 STU-3은 그대로'), '이하나은 가나중 학생, S10과 STU-3은 그대로');
   });
 
+  it('takes a given name for the student only where it stands as a word', () => {
+    const book = createAliasBook([
+      { student_id: 'STU-1', name: '김지수', school: '' },
+      { student_id: 'STU-2', name: '박유리', school: '' },
+      { student_id: 'STU-3', name: '최정수', school: '' },
+      { student_id: 'STU-4', name: '이민준', school: '' },
+      { student_id: 'STU-5', name: '한지원', school: '' }
+    ]);
+    // School-maths words keep their meaning, alone or inside a longer word.
+    ['지수함수와 로그함수 단원 진도', '유리수와 순환소수 25쪽', '정수와 유리수', '지수는 3이다', '지수 단원 복습', '무리수'].forEach((t) => {
+      assert.equal(book.alias(t), t);
+    });
+    // The full name is always replaced, also for those students.
+    assert.equal(book.alias('김지수 결석, 박유리는 지각'), 'S1 결석, S2는 지각');
+    // Any other given name: replaced as a word, with 이, a particle or a title after it …
+    assert.equal(book.alias('민준 결석'), 'S4 결석');
+    assert.equal(book.alias('민준이가 숙제를 안 함. 민준이는 내일 보충, 민준에게도 안내'), 'S4이가 숙제를 안 함. S4이는 내일 보충, S4에게도 안내');
+    assert.equal(book.alias('민준아, 민준이랑 지원님(지원이)'), 'S4아, S4이랑 S5님(S5이)');
+    // … and left alone inside another word.
+    assert.equal(book.alias('학습지원 자료와 지원자 명단'), '학습지원 자료와 지원자 명단');
+    assert.equal(book.alias('이민준 말고 박민준'), 'S4 말고 박민준');
+  });
+
   it('dealiases streamed text even when an alias is split between deltas', () => {
     const book = createAliasBook([{ student_id: 'STU-1', name: '김민수', school: '' }]);
     const stream = createStreamDealiaser(book);
