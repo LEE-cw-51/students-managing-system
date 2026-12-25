@@ -700,6 +700,9 @@ LMS.createPlanner = function (ctx) {
     return {
       base_version: baseVersion(cls),
       baseline: computed.proposal,
+      // Not sent to the AI: whose summary each input.students row is, in the same order (lib/plan-ai.js
+      // gives each its workspace alias from this).
+      roster_ids: roster.map(function (s) { return LMS.toStr(s.student_id); }),
       input: {
         today: now,
         month: month,

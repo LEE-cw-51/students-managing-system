@@ -594,6 +594,32 @@ describe('/api/mcp route', () => {
     assert.equal(await tokenRunner(verified)((api) => api.listPendingProposals().length), 1);
   });
 
+  it('records what Claude read through the connector under the person who connected it', async () => {
+    const { POST } = await routeP;
+    const { listAuditLogs } = require('../lib/store.js');
+    const made = await withService(teacher.wid, (api) => api.createStudent({
+      name: '열람기록학생', grade: '중2', parent_phone: '010-0000-0000', enrollment_date: '2026-03-01', status: '재원'
+    }));
+    const auth = { Authorization: `Bearer ${await accessToken(teacher)}`, 'x-forwarded-for': '203.0.113.7' };
+    const viewsOf = async () => (await listAuditLogs(teacher.wid)).filter((r) => r.action === 'student.view' && r.target === made.student_id);
+    assert.equal((await viewsOf()).length, 0);
+
+    for (const [tool, expected] of [['get_student_profile', 1], ['get_student_lessons', 2], ['get_scores', 3]]) {
+      const res = await (await POST(rpc(callTool(tool, { student_id: made.student_id }), auth))).json();
+      assert.equal(res.result.isError, undefined, `${tool}: ${res.result.content[0].text}`);
+      const views = await viewsOf();
+      assert.equal(views.length, expected, tool);
+      assert.equal(views[0].actor_id, teacher.uid, tool);
+    }
+    // A list of students is not a view of one of them.
+    await POST(rpc(callTool('search_students', { query: '열람기록' }), auth));
+    assert.equal((await viewsOf()).length, 3);
+    // The other workspace's log has nothing of it, and no row carries the name.
+    const all = await listAuditLogs(teacher.wid);
+    assert.ok(!JSON.stringify(all).includes('열람기록학생'));
+    assert.ok(!(await listAuditLogs(DEFAULT_WORKSPACE_ID)).some((r) => r.target === made.student_id));
+  });
+
   it('refuses the token of a disabled user', async () => {
     const { POST } = await routeP;
     const { token } = await createInvite({ email: 'gone@test.local' });

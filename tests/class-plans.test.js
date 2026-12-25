@@ -356,6 +356,65 @@ describe('one draft button', () => {
     assert.equal(itemsByKey(board)['일간|2026-09-16'].proposed.title, 'AI 계획');
   });
 
+  // A class whose name holds a student's name, a school with an exam coming, and a progress note naming
+  // a student. The first demo student leaves the class, so the class-local order (S1, S2) differs from
+  // the workspace aliases (S2, S3).
+  function namedSetup() {
+    const made = setup({ today: '2026-09-15' });
+    const { api, demo } = made;
+    demo.students.forEach((s) => api.updateStudent({ ...s, school: '한빛중학교' }));
+    api.saveSchoolExam({ school_year: '2026', semester: '2', exam_type: '중간', school: '한빛중학교', grade: '중2', exam_date: '2026-10-05', exam_end_date: '2026-10-08', math_exam_date: '2026-10-06', scope: '한빛중학교 교과서 3단원' });
+    const cls = api.updateClass({ ...made.cls, class_name: '김철수 집중반' });
+    api.saveClassSession({ class_id: cls.class_id, lesson_date: '2026-09-14', progress: '이영희 질문으로 삼각형 복습' });
+    api.closeStudentClass({ student_id: demo.students[0].student_id, class_id: cls.class_id, end_date: '2026-09-14' });
+    return { ...made, cls };
+  }
+  const replyWith = (reply, sent) => async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ model: 'mock', choices: [{ message: { content: JSON.stringify(reply) } }] }) };
+  };
+  const REPLY = {
+    rationale: 'S2의 숙제 완료율과 SCH1 시험 일정을 보고 속도를 늦췄습니다.',
+    month: { title: 'SCH1 중간고사 대비', objectives: '- 삼각형' },
+    days: [{ date: '2026-09-16', title: 'SCH1 시험 대비', unit_ids: ['UNT_000001'], content: 'S3 질문 다시 보기' }]
+  };
+
+  it('sends names and schools as aliases, and saves the reply with the names back', async () => {
+    const { api, cls, demo } = namedSetup();
+    const sent = [];
+    const board = await draftClassPlan(cls.class_id, '2026-09', runner(api), { configured: true, config, fetch: replyWith(REPLY, sent) });
+    assert.equal(sent.length, 1);
+    const out = JSON.stringify(sent[0]);
+    ['홍길동', '김철수', '이영희', '한빛중'].forEach((word) => assert.equal(out.includes(word), false, word));
+    assert.match(out, /SCH1/);
+    assert.match(out, /S2 집중반/);
+    assert.match(out, /S3 질문으로 삼각형 복습/);
+    assert.match(sent[0].messages[0].content, /별칭 규칙/);
+    const input = JSON.parse(sent[0].messages[1].content.slice(sent[0].messages[1].content.indexOf('{')));
+    assert.deepEqual(input.students.map((s) => s.ref), ['S2', 'S3'], 'each student row carries the workspace alias');
+    assert.deepEqual(input.curriculum.map((u) => u.unit_id), cls.curriculum.map((u) => u.unit_id));
+    // The saved draft reads with real names: S2 is the second student of the workspace, not of the class.
+    assert.equal(board.draft.mode, 'ai');
+    assert.equal(board.draft.rationale, `${demo.students[1].name}의 숙제 완료율과 한빛중학교 시험 일정을 보고 속도를 늦췄습니다.`);
+    const day = itemsByKey(board)['일간|2026-09-16'].proposed;
+    assert.equal(day.title, '한빛중학교 시험 대비');
+    assert.equal(day.content, `${demo.students[2].name} 질문 다시 보기`);
+    assert.deepEqual(day.unit_ids, ['UNT_000001']);
+    assert.equal(itemsByKey(board)['월간|2026-09'].proposed.title, '한빛중학교 중간고사 대비');
+  });
+
+  it('sends the text as it is once 실명 AI 전송 is on', async () => {
+    const { api, cls } = namedSetup();
+    api.saveSettings({ real_name_ai: 'on' });
+    const sent = [];
+    const board = await draftClassPlan(cls.class_id, '2026-09', runner(api), { configured: true, config, fetch: replyWith(REPLY, sent) });
+    const out = JSON.stringify(sent[0]);
+    assert.match(out, /김철수 집중반/);
+    assert.match(out, /한빛중학교/);
+    assert.doesNotMatch(sent[0].messages[0].content, /별칭 규칙/);
+    assert.equal(itemsByKey(board)['일간|2026-09-16'].proposed.title, 'SCH1 시험 대비', 'nothing to turn back');
+  });
+
   it('still reports class problems instead of hiding them behind the split', async () => {
     const store = createMemoryStore();
     const api = LMS.createService(store);

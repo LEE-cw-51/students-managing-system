@@ -172,6 +172,92 @@ describe('audit rows from the service choke point', () => {
   });
 });
 
+describe('audit rows for changes the assistant proposed', () => {
+  const { APP_SESSION, propose, apply } = require('../lib/proposals.js');
+  const { serviceRunner } = require('../lib/store.js');
+
+  it('an approved proposal leaves the same rows as the same change made on the screen', async () => {
+    const audit = { actor: a.uid, ip };
+    const { cls, target } = await withService(a.wid, (api) => ({
+      cls: api.createClass({ class_name: '제안으로지울반' }),
+      target: api.createStudent({ ...STUDENT, name: '제안으로고칠학생' })
+    }));
+    const before = (await rowsOf(a.wid)).length;
+    // Proposing only looks: nothing is changed yet, so no delete or edit is recorded.
+    const turn = await propose(APP_SESSION, {
+      message: '반 지우고 학생 메모 고쳐 줘',
+      reply: '승인해 주세요',
+      calls: [
+        { tool: 'delete_class', args: { class_id: cls.class_id } },
+        { tool: 'update_student', args: { student_id: target.student_id, memo: '제안으로 바꾼 메모' } }
+      ]
+    }, serviceRunner(a.wid, audit));
+    const proposed = (await actions(a.wid)).slice(before);
+    assert.ok(!proposed.some((r) => /^(class\.delete|student\.edit):/.test(r)), proposed.join(' '));
+
+    const done = await apply(APP_SESSION, { proposal_id: turn.message.proposal.proposal_id }, serviceRunner(a.wid, audit));
+    assert.equal(done.status, 'applied');
+    const rows = (await rowsOf(a.wid)).slice(0, (await rowsOf(a.wid)).length - before);
+    const applied = rows.map((r) => `${r.action}:${r.target}`);
+    assert.ok(applied.includes(`class.delete:${cls.class_id}`), applied.join(' '));
+    assert.ok(applied.includes(`student.edit:${target.student_id}`), applied.join(' '));
+    assert.equal(applied.filter((r) => r === `class.delete:${cls.class_id}`).length, 1);
+    assert.equal(applied.filter((r) => r === `student.edit:${target.student_id}`).length, 1);
+    rows.forEach((r) => assert.equal(r.actor_id, a.uid));
+    assert.ok(!JSON.stringify(rows).includes('제안으로'));
+  });
+
+  it('a proposal that fails leaves no row for the change it did not make', async () => {
+    const audit = { actor: a.uid, ip };
+    const cls = await withService(a.wid, (api) => api.createClass({ class_name: '이미지운반' }));
+    const turn = await propose(APP_SESSION, {
+      message: '반 지워 줘', reply: '승인해 주세요', calls: [{ tool: 'delete_class', args: { class_id: cls.class_id } }]
+    }, serviceRunner(a.wid, audit));
+    await withService(a.wid, (api) => api.deleteClass(cls.class_id));
+    const before = await actions(a.wid);
+    await assert.rejects(apply(APP_SESSION, { proposal_id: turn.message.proposal.proposal_id }, serviceRunner(a.wid, audit)));
+    assert.deepEqual((await actions(a.wid)).filter((r) => r.startsWith('class.delete:')), before.filter((r) => r.startsWith('class.delete:')));
+  });
+
+  it('a student\'s lessons, homework, grades or attendance asked for alone is a view of that student', async () => {
+    const audit = { actor: a.uid, ip };
+    for (const call of [
+      (api) => api.getStudentLessons(student.student_id, '2026-09-01', '2026-09-30'),
+      (api) => api.getStudentHomework(student.student_id, { start: '2026-09-01', end: '2026-09-30' }),
+      (api) => api.getStudentGrades(student.student_id, { start: '2026-09-01', end: '2026-09-30' }),
+      (api) => api.getStudentAttendanceMonth(student.student_id, '2026-09')
+    ]) {
+      const before = (await rowsOf(a.wid)).length;
+      await withService(a.wid, call, audit);
+      const rows = await rowsOf(a.wid);
+      assert.equal(rows.length, before + 1);
+      assert.equal(`${rows[0].action}:${rows[0].target}`, `student.view:${student.student_id}`);
+    }
+  });
+});
+
+describe('audit rows for owner-only workspace changes', () => {
+  it('a settings save and a connector disconnect are recorded, without what was typed', async () => {
+    signIn(a);
+    const before = (await rowsOf(a.wid)).length;
+    assert.equal((await callApi('saveSettings', { academy_name: '기록에남으면안되는학원명' })).status, 200);
+    assert.equal((await callApi('disconnectAllMcpConnections')).status, 200);
+    // Asking to cut a connection that is not there changes nothing, so it records nothing.
+    assert.equal((await callApi('revokeMcpConnection', 'no-such-grant')).status, 200);
+    const rows = (await rowsOf(a.wid)).slice(0, (await rowsOf(a.wid)).length - before).reverse();
+    assert.deepEqual(rows.map((r) => `${r.action}:${r.target}`), ['settings.save:', 'connector.disconnect:']);
+    rows.forEach((r) => assert.equal(r.actor_id, a.uid));
+    assert.ok(!JSON.stringify(rows).includes('기록에남으면'));
+  });
+
+  it('a settings read is not recorded', async () => {
+    signIn(a);
+    const before = (await rowsOf(a.wid)).length;
+    assert.equal((await callApi('getSettings')).status, 200);
+    assert.equal((await rowsOf(a.wid)).length, before);
+  });
+});
+
 describe('audit rows from routes', () => {
   it('/api/[name] records the signed-in user and request IP', async () => {
     signIn(a);

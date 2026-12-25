@@ -194,7 +194,8 @@ describe('withService on Postgres', { skip: !BASE_URL && 'TEST_DATABASE_URL not 
     assert.equal(calls, 2);
     assert.equal(seen.name, '첫째');
     const rows = await sql`select action, target from lms.audit_logs where workspace_id = ${WID} order by id`;
-    assert.deepEqual(rows.map((r) => [r.action, r.target]), [['student.view', student.student_id]]);
+    // The run that was thrown away left nothing: each action is there once, from the run that counted.
+    assert.deepEqual(rows.map((r) => [r.action, r.target]), [['settings.save', ''], ['student.view', student.student_id]]);
     const settings = await store.withServiceOn(sql, WID, (api) => api.getSettings(), null, { read: true });
     assert.equal(settings.academy_name, '조회라더니 저장');
   });

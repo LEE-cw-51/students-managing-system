@@ -189,6 +189,40 @@ describe('AI assistant payload without real names', () => {
     assert.ok(choi.student_id);
   });
 
+  it('a counseling edit or delete proposed through the connector says who and when, not what the note says', async () => {
+    const { handleToolCall } = require('../lib/mcp-server.js');
+    const { api, park, run } = setup();
+    api.saveSettings({ mcp_write_mode: 'proposal' });
+    const note = api.getCounselingNotes(park.student_id)[0];
+    const text = async (name, args) => {
+      const res = await handleToolCall(name, args, { run, mode: 'proposal', rateLimit: 0 });
+      assert.notEqual(res.isError, true, res.content[0].text);
+      return res.content[0].text;
+    };
+    const edited = await text('update_counseling', { note_id: note.note_id, title: '새 제목', content: '새 내용' });
+    const deleted = await text('delete_counseling', { note_id: note.note_id });
+    const listed = await text('list_pending_proposals', {});
+    for (const sent of [edited, deleted, listed]) {
+      assert.deepEqual(leaks(sent), []);
+      assert.match(sent, /S\d+ · 2026-09-10/);
+      assert.ok(sent.includes(COUNSELING_OMITTED), sent);
+    }
+    // The teacher's card still quotes the note being changed.
+    const cards = api.listPendingProposals().map((p) => p.calls.map((c) => c.text).join('\n')).join('\n');
+    assert.ok(cards.includes(COUNSEL_TITLE), cards);
+    assert.ok(cards.includes(COUNSEL_TEXT), cards);
+    // With real names on, counseling text goes out as on every other path.
+    api.saveSettings({ real_name_ai: 'on' });
+    assert.ok((await text('list_pending_proposals', {})).includes(COUNSEL_TEXT));
+  });
+
+  it('leaves the change line of other tools as it is, and gives no detail when the line is not the expected shape', () => {
+    const { counselingChangeForAi } = require('../lib/ai-alias.js');
+    assert.equal(counselingChangeForAi('create_task', '할 일 추가: 교재 주문'), '할 일 추가: 교재 주문');
+    assert.equal(counselingChangeForAi('update_counseling', '형식이 바뀐 문장: 비밀 내용'), `상담 기록 수정 ${COUNSELING_OMITTED}`);
+    assert.equal(counselingChangeForAi('delete_counseling', ''), `상담 기록 삭제 ${COUNSELING_OMITTED}`);
+  });
+
   it('sends real names and counseling text once the setting is on', async () => {
     const { api, park, run } = setup();
     api.saveSettings({ real_name_ai: 'on' });

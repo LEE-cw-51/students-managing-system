@@ -452,7 +452,7 @@ LMS.createAgent = function (ctx) {
         title: conv ? LMS.toStr(conv.title) : '',
         created_at: p.created_at,
         calls: (Array.isArray(p.calls) ? p.calls : []).map(function (c) {
-          return { label: LMS.toStr(c.label), text: LMS.toStr(c.text) };
+          return { tool: LMS.toStr(c.tool), label: LMS.toStr(c.label), text: LMS.toStr(c.text) };
         })
       };
     });
