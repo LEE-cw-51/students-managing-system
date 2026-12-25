@@ -53,6 +53,15 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
     });
   }
 
+  /** The changed fields in full, for the card's details; show: how a value reads (names for ids). */
+  function changeDetails(before, after, keys, labels, show) {
+    return keys.filter(function (k) {
+      return LMS.toStr(before[k]) !== LMS.toStr(after[k]);
+    }).map(function (k) {
+      return { label: labels[k], before: show ? show(k, before[k]) : LMS.toStr(before[k]), after: show ? show(k, after[k]) : LMS.toStr(after[k]) };
+    });
+  }
+
   function requireTask(svc, taskId) {
     var task = LMS.findById(svc.table('Tasks'), 'task_id', taskId);
     if (!task) throw new Error('할 일(' + (LMS.toStr(taskId) || '없음') + ')을 찾을 수 없습니다.');
@@ -244,7 +253,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { student_id: input.student_id, student_name: input.student_id ? LMS.agentStudentName(svc.table, input.student_id) : '', date: input.due_date },
           before: LMS.toStr(task.title) + ' (' + LMS.toStr(task.status) + ')',
           after: input.title + ' (' + input.status + ')',
-          text: (who ? who + ' · ' : '') + '할 일 「' + LMS.toStr(task.title) + '」 수정: ' + changes.join(', ')
+          text: (who ? who + ' · ' : '') + '할 일 「' + LMS.toStr(task.title) + '」 수정: ' + changes.join(', '),
+          details: changeDetails(task, input, TASK_FIELDS, TASK_LABELS, taskShow(svc))
         };
       },
       run: function (svc, args) {
@@ -269,7 +279,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { student_id: LMS.toStr(task.student_id), student_name: task.student_id ? LMS.agentStudentName(svc.table, task.student_id) : '', date: LMS.toStr(task.due_date) },
           before: LMS.toStr(task.title),
           after: '',
-          text: '할 일 「' + LMS.toStr(task.title) + '」 삭제 (' + [LMS.toStr(task.due_date), LMS.toStr(task.status), who].filter(Boolean).join(' · ') + ')'
+          text: '할 일 「' + LMS.toStr(task.title) + '」 삭제 (' + [LMS.toStr(task.due_date), LMS.toStr(task.status), who].filter(Boolean).join(' · ') + ')',
+          details: [{ label: '지워지는 메모', before: LMS.toStr(task.memo), after: '', hidden: true }]
         };
       },
       run: function (svc, args) {
@@ -309,6 +320,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           before: LMS.toStr(note.content),
           after: input.content,
           text: name + ' · ' + LMS.toStr(note.counsel_date) + ' 상담 기록 수정: ' + changes.join(', ') + follow,
+          details: changeDetails(note, input, NOTE_FIELDS, NOTE_LABELS),
           ai_text: name + ' · ' + LMS.toStr(note.counsel_date) + ' 상담 기록 수정 ' + LMS.COUNSELING_OMITTED + ': ' + changed.join(', ') + follow
         };
       },
@@ -338,6 +350,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           before: LMS.toStr(note.content),
           after: '',
           text: name + ' · ' + LMS.toStr(note.counsel_date) + ' ' + LMS.toStr(note.kind) + ' 상담 기록' + (note.title ? ' 「' + LMS.toStr(note.title) + '」' : '') + ' 삭제' + follow,
+          details: [{ label: '지워지는 내용', before: LMS.toStr(note.content), after: '', hidden: true }],
           ai_text: name + ' · ' + LMS.toStr(note.counsel_date) + ' ' + LMS.toStr(note.kind) + ' 상담 기록 삭제 ' + LMS.COUNSELING_OMITTED + (follow ? ', 후속 할 일(' + LMS.toStr(task.due_date) + ') 취소' : '')
         };
       },

@@ -388,7 +388,9 @@ LMS.createService = function (store) {
     nextIds: nextIds,
     assignments: assignments,
     examPeriods: examPeriods,
-    service: function () { return service; }
+    service: function () { return service; },
+    // A throwaway copy of the tables (07_Agent basisOf_): nothing it writes is kept.
+    scratch: store.scratch === true
   }) : {};
 
   // Domain seams: renamed assignments/examPeriods + bag-keyed modules.

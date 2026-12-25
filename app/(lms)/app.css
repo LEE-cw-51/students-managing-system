@@ -1298,6 +1298,21 @@ ul.book-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px;
 .agent-proposal-edit > span { flex: none; min-width: 4.5em; color: var(--ink-2); }
 .agent-proposal-edit input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 12px; }
 .agent-proposal-edit input:disabled { opacity: 0.55; }
+.agent-proposal-details { display: grid; gap: 4px; width: 100%; flex-basis: 100%; margin: 2px 0 0 22px; font-size: 12px; min-width: 0; }
+.agent-inbox .agent-proposal-details { margin-left: 0; }
+.agent-proposal-detail { margin: 0; overflow-wrap: anywhere; }
+.agent-proposal-detail > span { color: var(--ink-2); margin-right: 6px; }
+.agent-proposal-details summary { width: fit-content; min-height: 24px; cursor: pointer; color: var(--accent); font-weight: 600; border-radius: 4px; }
+.agent-proposal-details summary:focus-visible { outline: none; box-shadow: var(--focus); }
+.agent-proposal-details summary small { font-weight: 400; color: var(--ink-2); margin-left: 4px; }
+.agent-proposal-full { display: grid; gap: 2px; margin-top: 6px; min-width: 0; }
+.agent-proposal-full small { color: var(--ink-2); }
+.agent-proposal-full pre {
+  margin: 0; padding: 6px 8px; max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+}
+.agent-inbox-review { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+.agent-inbox-review .btn { flex: none; }
 .agent-proposal-actions { display: flex; gap: 8px; margin-top: 10px; }
 .agent-proposal-error { margin: 8px 0 0; color: var(--bad); font-size: 13px; }
 

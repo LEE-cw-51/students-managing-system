@@ -199,4 +199,32 @@ describe('withService on Postgres', { skip: !BASE_URL && 'TEST_DATABASE_URL not 
     const settings = await store.withServiceOn(sql, WID, (api) => api.getSettings(), null, { read: true });
     assert.equal(settings.academy_name, '조회라더니 저장');
   });
+
+  it('a proposal read back from jsonb is still the card that was stored: it applies, and a changed text holds it', async () => {
+    const { APP_SESSION, propose, apply } = require('../lib/proposals.js');
+    const sql = await freshDb();
+    const run = (fn, options) => store.withServiceOn(sql, WID, fn, null, options);
+    const { student_id } = await run((api) => api.createStudent({ ...STUDENT, name: '첫째', memo: '처음 메모' }));
+    const text = `${'가'.repeat(45)} 뒤쪽 글`;
+    const put = async (memo) => (await propose(APP_SESSION, {
+      message: '메모', reply: '확인해 주세요.', calls: [{ tool: 'update_student', args: { student_id, memo, school: '한빛중' } }]
+    }, run)).message.proposal.proposal_id;
+    const memo = () => run((api) => api.getStudent(student_id).memo, { read: true });
+
+    const first = await put(text);
+    const [row] = await stored(sql, 'AgentProposals');
+    assert.notDeepEqual(Object.keys(row.calls[0].details[0]), ['label', 'before', 'after', 'long'], 'jsonb rearranged the keys');
+    assert.equal((await apply(APP_SESSION, { proposal_id: first }, run)).status, 'applied');
+    assert.equal(await memo(), text);
+
+    const second = await put('둘째 제안');
+    await run((api) => api.updateStudent({ ...api.getStudent(student_id), memo: '강사가 고친 메모' }));
+    await assert.rejects(() => apply(APP_SESSION, { proposal_id: second }, run), { code: LMS.AGENT_PROPOSAL_STALE });
+    assert.equal(await memo(), '강사가 고친 메모');
+    const kept = (await stored(sql, 'AgentProposals')).find((p) => p.proposal_id === second);
+    assert.equal(kept.status, 'pending');
+    assert.match(kept.calls[0].text, /강사가 고친 메모 → 둘째 제안/);
+    assert.equal((await apply(APP_SESSION, { proposal_id: second }, run)).status, 'applied');
+    assert.equal(await memo(), '둘째 제안');
+  });
 });

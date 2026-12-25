@@ -258,11 +258,13 @@ var actions = {
       var input = LMS.validateStudentInput(Object.assign({}, row, changes), true);
       var diff = [];
       var aiDiff = [];
+      var details = [];
       var out = { student_id: row.student_id };
       Object.keys(changes).forEach(function (k) {
         var next = k === 'enrollment_date' ? (input.enrollment_date || stuStr_(row.enrollment_date)) : input[k];
         if (stuStr_(row[k]) === next) return;
         out[k] = next;
+        details.push({ label: STU_FIELD_LABELS_[k], before: stuStr_(row[k]), after: next });
         var line = STU_FIELD_LABELS_[k] + ' ' + (stuShort_(row[k]) || '없음') + ' → ' + (stuShort_(next) || '없음');
         diff.push(line);
         // The AI is told that a phone number changes, not the stored number or the new one.
@@ -278,6 +280,7 @@ var actions = {
         before: diff.join(', '),
         after: '',
         text: stuStr_(row.name) + ' 정보 수정: ' + diff.join(', ') + note,
+        details: details,
         ai_text: stuStr_(row.name) + ' 정보 수정: ' + aiDiff.join(', ') + note
       };
     },
@@ -322,6 +325,14 @@ var actions = {
       var beforeUnits = LMS.studentCurriculum(row);
       var className = function (id) { return id ? LMS.agentClassName(svc.table, id) : '모든 반'; };
       var diff = LMS.textbookChanges(before, next.textbooks);
+      // The line counts the units of a book; which they are, and which are done, goes in the details.
+      var details = [];
+      var unitLines = function (list) { return list.map(function (u) { return (u.completed ? '✓ ' : '· ') + stuStr_(u.title); }).join('\n'); };
+      before.forEach(function (b) {
+        if (next.textbooks.some(function (x) { return x.book_id === b.book_id; })) return;
+        var gone = beforeUnits.filter(function (u) { return u.book_id === b.book_id; });
+        if (gone.length) details.push({ label: '「' + stuStr_(b.name) + '」 지워지는 단원', before: unitLines(gone), after: '', hidden: true });
+      });
       next.textbooks.forEach(function (b) {
         var prev = before.filter(function (x) { return x.book_id === b.book_id; })[0];
         if (prev && prev.class_id !== b.class_id) diff.push('교재 「' + b.name + '」 반 ' + className(prev.class_id) + ' → ' + className(b.class_id));
@@ -331,6 +342,7 @@ var actions = {
         var key = function (list) { return JSON.stringify(list.map(function (u) { return [u.title, u.completed]; })); };
         if (key(was) !== key(now)) {
           diff.push('「' + b.name + '」 단원 ' + now.length + '개(끝냄 ' + now.filter(function (u) { return u.completed; }).length + '개)');
+          details.push({ label: '「' + stuStr_(b.name) + '」 단원', before: unitLines(was), after: unitLines(now), hidden: true });
         }
       });
       var out = { student_id: row.student_id, textbooks: input.textbooks, curriculum: input.curriculum };
@@ -345,7 +357,8 @@ var actions = {
         target: { student_id: row.student_id, student_name: stuStr_(row.name) },
         before: diff.join(', '),
         after: '',
-        text: stuStr_(row.name) + ' 개별 교재: ' + diff.join(', ')
+        text: stuStr_(row.name) + ' 개별 교재: ' + diff.join(', '),
+        details: details
       };
     },
     run: function (svc, args) {

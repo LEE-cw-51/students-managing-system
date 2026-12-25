@@ -58,7 +58,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { student_id: studentId, student_name: name, date: year + '-' + (month < 10 ? '0' : '') + month },
           before: existing ? LMS.toStr(existing.report_text) : '',
           after: text,
-          text: head + detail
+          text: head + detail,
+          details: [{ label: '리포트 내용', before: existing ? LMS.toStr(existing.report_text) : '', after: text, hidden: true }]
         };
       },
       run: function (svc, args) {
