@@ -135,6 +135,31 @@ describe('alias book', () => {
   });
 });
 
+describe('one school, however it is spelled', () => {
+  const book = createAliasBook([
+    { student_id: 'STU-1', name: '김민수', school: '한빛중학교' },
+    { student_id: 'STU-2', name: '이서연', school: '한빛중' },
+    { student_id: 'STU-3', name: '박지호', school: '새솔 고등학교' }
+  ]);
+
+  it('gives the spellings of one school one alias, and reads it back as the shortest spelling the students have', () => {
+    assert.equal(book.alias('한빛중학교, 한빛중, 한빛 중학교, 한빛 중'), 'SCH1, SCH1, SCH1, SCH1');
+    assert.equal(book.alias('새솔 고등학교와 새솔고등학교, 새솔고등'), 'SCH2와 SCH2, SCH2');
+    assert.equal(book.dealias('SCH1 시험, SCH2 시험'), '한빛중 시험, 새솔 고등학교 시험');
+  });
+
+  it('takes the short form for the school only as a word of its own', () => {
+    assert.equal(book.alias('새솔고등에서 온 학생, 새솔고등은 멀다, 새솔고등 2학년'), 'SCH2에서 온 학생, SCH2은 멀다, SCH2 2학년');
+    assert.equal(book.alias('새솔고등어 조림, 한빛 중간고사, 새솔 고등어'), '새솔고등어 조림, 한빛 중간고사, 새솔 고등어');
+    assert.equal(book.alias('옛새솔고등'), '옛새솔고등');
+  });
+
+  it('dealiasSchools leaves student aliases alone', () => {
+    assert.equal(book.dealiasSchools('S1은 SCH1, S10 구하기'), 'S1은 한빛중, S10 구하기');
+    assert.equal(book.dealias('S1은 SCH1'), '김민수은 한빛중');
+  });
+});
+
 describe('AI assistant payload without real names', () => {
   it('sends aliases only: no names, schools or counseling text reach the model', async () => {
     const { park, run } = setup();
@@ -187,6 +212,40 @@ describe('AI assistant payload without real names', () => {
     assert.deepEqual(leaks(sent), []);
     assert.match(sent, /불안해함/);
     assert.ok(choi.student_id);
+  });
+
+  it('a counseling edit or delete proposed through the connector says who and when, not what the note says', async () => {
+    const { handleToolCall } = require('../lib/mcp-server.js');
+    const { api, park, run } = setup();
+    api.saveSettings({ mcp_write_mode: 'proposal' });
+    const note = api.getCounselingNotes(park.student_id)[0];
+    const text = async (name, args) => {
+      const res = await handleToolCall(name, args, { run, mode: 'proposal', rateLimit: 0 });
+      assert.notEqual(res.isError, true, res.content[0].text);
+      return res.content[0].text;
+    };
+    const edited = await text('update_counseling', { note_id: note.note_id, title: '새 제목', content: '새 내용' });
+    const deleted = await text('delete_counseling', { note_id: note.note_id });
+    const listed = await text('list_pending_proposals', {});
+    for (const sent of [edited, deleted, listed]) {
+      assert.deepEqual(leaks(sent), []);
+      assert.match(sent, /S\d+ · 2026-09-10/);
+      assert.ok(sent.includes(COUNSELING_OMITTED), sent);
+    }
+    // The teacher's card still quotes the note being changed.
+    const cards = api.listPendingProposals().map((p) => p.calls.map((c) => c.text).join('\n')).join('\n');
+    assert.ok(cards.includes(COUNSEL_TITLE), cards);
+    assert.ok(cards.includes(COUNSEL_TEXT), cards);
+    // With real names on, counseling text goes out as on every other path.
+    api.saveSettings({ real_name_ai: 'on' });
+    assert.ok((await text('list_pending_proposals', {})).includes(COUNSEL_TEXT));
+  });
+
+  it('leaves the change line of other tools as it is, and gives no detail when the line is not the expected shape', () => {
+    const { counselingChangeForAi } = require('../lib/ai-alias.js');
+    assert.equal(counselingChangeForAi('create_task', '할 일 추가: 교재 주문'), '할 일 추가: 교재 주문');
+    assert.equal(counselingChangeForAi('update_counseling', '형식이 바뀐 문장: 비밀 내용'), `상담 기록 수정 ${COUNSELING_OMITTED}`);
+    assert.equal(counselingChangeForAi('delete_counseling', ''), `상담 기록 삭제 ${COUNSELING_OMITTED}`);
   });
 
   it('sends real names and counseling text once the setting is on', async () => {

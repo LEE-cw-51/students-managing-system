@@ -36,7 +36,7 @@ export async function POST(req) {
   const called = await req.clone().json().then((m) => (m && m.method === 'tools/call' && m.params ? m.params.name : ''), () => '');
   if (called) await recordAudit(p.wid, auditContext({ uid: p.uid }, req), [{ action: AUDIT_ACTIONS.AI_SEND_MCP, target: String(called) }]);
   return handleMcpRequest(req, {
-    run: tokenRunner(p),
+    run: tokenRunner(p, req),
     authInfo: { token: auth.token, clientId: String(p.client_id || p.cid || ''), scopes: [], expiresAt: typeof p.exp === 'number' ? p.exp : undefined }
   });
 }
