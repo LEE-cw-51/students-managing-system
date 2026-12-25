@@ -25,7 +25,7 @@
  * - schema (`22_Schema.js`) — already bag-keyed; spread as-is
  * - shell (`23_Shell.js`) — already bag-keyed; spread as-is
  * - schoolExamWrites (`04_SchoolExams.js` createSchoolExamWrites) — already bag-keyed
- * - views (`05_Views.js`) — views.api only (studentBadges / homeworkStats_ stay off the bag)
+ * - views (`05_Views.js`) — views.api only (studentBadges / studentBadgesOf / homeworkStats_ stay off the bag)
  * - planner (`06_Plans.js`) — already bag-keyed; spread as-is
  * - agent (`07_Agent.js`) — already bag-keyed; spread as-is
  *

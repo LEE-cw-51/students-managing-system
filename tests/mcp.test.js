@@ -275,6 +275,21 @@ describe('mcp tool calls', () => {
     assert.ok(JSON.stringify(realNotes).includes('아버지 사업'));
   });
 
+  it('with real_name_ai off, an alias Claude writes back is saved as the real name', async () => {
+    const { store, run, hong } = setup();
+    const ref = parse(await handleToolCall('search_students', { query: '길동' }, { run, mode: 'read_only' })).students[0].name;
+    assert.match(ref, /^S\d+$/);
+    const res = parse(await handleToolCall('create_task', {
+      due_date: '2026-09-20', kind: 'admin', title: `${ref} 어머니께 교재 안내`, student_id: hong.student_id
+    }, { run, mode: 'proposal' }));
+    assert.match(res.status, /승인 대기/);
+    const stored = JSON.stringify(store.readTable('AgentProposals'));
+    assert.ok(stored.includes('홍길동 어머니께 교재 안내'), stored);
+    assert.ok(!stored.includes(`${ref} 어머니께`), stored);
+    // What goes back to Claude is still the alias.
+    assert.ok(!JSON.stringify(res).includes('홍길동'), JSON.stringify(res));
+  });
+
   it('returns errors as readable tool results', async () => {
     const { run } = setup();
     const unknown = await handleToolCall('drop_tables', {}, { run, mode: 'proposal' });

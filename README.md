@@ -32,6 +32,10 @@ TEST_DATABASE_URL=postgres://postgres:pg@localhost:54329/postgres npm run test:p
 # PowerShell: $env:TEST_DATABASE_URL="postgres://postgres:pg@localhost:54329/postgres"; npm run test:pg
 ```
 
+PR을 올리거나 `main`에 합치면 GitHub Actions(`.github/workflows/ci.yml`)가 `npm test`, 위의 Postgres 검사, `npm audit --omit=dev --audit-level=high`, `npm run build`를 차례로 돌립니다.
+
+데이터가 쌓였을 때 주요 화면이 얼마나 느려지는지는 `node scripts/bench-views.js`로 잽니다(가상 데이터, 서버 안 계산 시간만).
+
 브라우저에서 `http://127.0.0.1:8787` 로 접속해 이메일과 비밀번호로 로그인합니다. 처음에는 `ADMIN_EMAIL` + `LMS_PASSWORD`로 로그인하면 관리자 계정이 만들어집니다(아래 [계정과 작업공간](#계정과-작업공간)). 샘플 데이터가 필요하면 `npm run seed` 를 한 번 실행하세요.
 
 Postgres 없이 화면만 확인하려면 개발 전용 파일 저장소를 씁니다(운영 빌드에서는 꺼집니다). 처음 실행할 때 기본 작업공간에 데모 반·학생·수업 기록이 자동으로 들어갑니다.
@@ -225,7 +229,7 @@ claude.ai에서 이 앱을 **커스텀 커넥터**(원격 MCP)로 연결하면, 
 - **기본 보고서**: 기존처럼 통계 템플릿으로 문장을 만듭니다. 보고서 → 월간에서 반 단위로 일괄 생성할 수 있습니다(확정본은 건드리지 않음).
 - **확정본 보호**: 확정된 보고서는 내용을 바꿀 수 없습니다. 편집 창의 **확정 취소**로 임시로 되돌린 뒤 고칩니다. 일괄 생성은 확정본을 건너뛰고, AI 비서·Claude 커넥터는 확정본을 고치거나 확정 취소할 수 없습니다. 규칙은 서비스 `saveMonthlyReport`(`LMS.assertMonthlyReportWritable`) 한 곳에 있습니다.
 - **AI 분석 포함**: 보고서 → 월간에서 학생별 또는 선택한 학생 일괄로(2명씩) 생성하면, 같은 달 수업·상담·학습 신호를 바탕으로 `【학습 분석】`, `【학생 피드백·관찰】`, `【다음 달 지도 제안】` 구간을 추가합니다.
-- **PDF 저장**: 보고서 편집 창의 **PDF 저장**으로 다운로드합니다 (한글 폰트는 서버에서 자동 로드하거나 `public/fonts/`에 OTF를 둘 수 있습니다).
+- **PDF 저장**: 보고서 편집 창의 **PDF 저장**으로 다운로드합니다 (한글 폰트 Noto Sans KR은 `assets/fonts/`에 들어 있습니다).
 
 ## 프로젝트 구조
 

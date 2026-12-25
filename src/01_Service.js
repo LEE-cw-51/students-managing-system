@@ -368,7 +368,7 @@ LMS.createService = function (store) {
     homeworkReplaceOn_: homework.homeworkReplaceOn_,
     enrichHomeworkItem_: homework.enrichHomeworkItem_,
     priorLessonDate_: homework.priorLessonDate_,
-    studentBadges: function (s) { return views.studentBadges(s); },
+    studentBadgesOf: function (students) { return views.studentBadgesOf(students); },
     getClassPlan: classPlans.getClassPlan,
     setDailyPlanDone: function (classId, date, status) {
       return planner.setDailyPlanDone ? planner.setDailyPlanDone(classId, date, status) : null;

@@ -1,12 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import LMS from '../../../src/00_Core.js';
 import { Async, EmptyState } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
+import { useUnsavedGuard } from '@/components/ui/useUnsavedGuard';
 import Badges from '@/components/domain/Badges';
 import ClassProgressField, { initialProgress, progressPayload, progressText } from './ClassProgressField';
 import { HomeworkGroup, HomeworkSection, PersonalHomework, homeworkLines, homeworkPayload } from './HomeworkFields';
@@ -156,42 +156,6 @@ function initialForm(d) {
   };
 }
 
-function useUnsavedGuard(dirty, confirm) {
-  const router = useRouter();
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const onBeforeUnload = (e) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    // Links can't wait for the in-app dialog, so the click is held and replayed once confirmed.
-    const onClick = (e) => {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = e.target.closest && e.target.closest('a[href]');
-      const href = a ? a.getAttribute('href') || '' : '';
-      if (!a || a.target === '_blank' || a.hasAttribute('download') || !href || href.startsWith('#') || href.startsWith('tel:') || href.startsWith('mailto:')) return;
-      const url = new URL(a.href, window.location.href);
-      if (url.origin !== window.location.origin) return;
-      e.preventDefault();
-      e.stopPropagation();
-      confirm({
-        title: '저장하지 않은 수업 기록',
-        message: '저장하지 않은 수업 기록이 있습니다. 이 화면을 떠날까요?',
-        confirmLabel: '저장하지 않고 떠나기',
-        danger: true
-      }).then((ok) => {
-        if (ok) router.push(url.pathname + url.search + url.hash);
-      });
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    document.addEventListener('click', onClick, true);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      document.removeEventListener('click', onClick, true);
-    };
-  }, [dirty, confirm, router]);
-}
-
 /** ↑↓ from a field in one student row lands on the same field in the next row. */
 function focusRowField(row, nav, label) {
   const zone = nav ? row.querySelector(`[data-nav="${nav}"]`) : null;
@@ -219,7 +183,7 @@ function onStudentRowsKey(e) {
   focusRowField(next, zone && zone.dataset.nav, e.target.tagName === 'BUTTON' ? e.target.textContent : '');
 }
 
-function Editor({ data, onSaved, onGoDate, onGuard }) {
+function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [form, setForm] = useState(() => initialForm(data));
@@ -232,7 +196,16 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   const [commonOpen, setCommonOpen] = useState(() => !data.recorded_count);
   const [priorOpen, setPriorOpen] = useState(true);
   const dirty = JSON.stringify(form) !== baseline;
-  useUnsavedGuard(dirty, confirm);
+  useUnsavedGuard(dirty, {
+    title: '저장하지 않은 수업 기록',
+    message: '저장하지 않은 수업 기록이 있습니다. 이 화면을 떠날까요?'
+  });
+  // The recorder holds back reloads asked for by other screens while there are unsaved edits.
+  useEffect(() => {
+    if (!onDirtyChange) return undefined;
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   // Anything that reloads `data` rebuilds the form below, so ask before throwing edits away.
   const discardOk = async () => !dirty || confirm({
@@ -254,6 +227,10 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
     setForm(next);
     setBaseline(JSON.stringify(next));
   }, [data]);
+
+  // A reload hands over new `data` one render before the effect above rebuilds the form, so only
+  // the students the form already has are drawn (a student added to the class meanwhile waits a render).
+  const students = data.students.filter((st) => form.students[st.student_id]);
 
   const cls = data.class;
   const prior = data.prior_homework;
@@ -315,7 +292,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
 
   // 개별 공지 · 개인 숙제 are rarely used: folded per student unless opened or already filled.
   const [extraOpen, setExtraOpen] = useState({});
-  const presentCount = data.students.filter((s) => form.students[s.student_id].attendance !== '결석').length;
+  const presentCount = students.filter((s) => form.students[s.student_id].attendance !== '결석').length;
   const ses = form.session;
   const homeworkCount = homeworkPayload(homework, homeworkBooks).length;
   const commonSummary = [
@@ -357,7 +334,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
     }
     const ownTested = (v) => s.test_on && v.test_own && v.attendance !== '결석' && String(v.test_score).trim() !== '';
     // Saving an open other paper without a score would drop an earlier 실시 record on it.
-    const noScore = data.students.find((st) => {
+    const noScore = students.find((st) => {
       const v = form.students[st.student_id];
       return s.test_on && v.test_own && v.attendance !== '결석' && String(v.test_score).trim() === '';
     });
@@ -365,7 +342,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
       setError(`${noScore.name} 학생 다른 시험지 점수를 입력해 주세요.`);
       return document.getElementById(`rec-ts-${noScore.student_id}`)?.focus();
     }
-    const noMax = data.students.find((st) => {
+    const noMax = students.find((st) => {
       const v = form.students[st.student_id];
       return ownTested(v) && !String(v.own_test_max).trim();
     });
@@ -373,7 +350,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
       setError(`${noMax.name} 학생 시험지 만점을 입력해 주세요.`);
       return document.getElementById(`rec-otm-${noMax.student_id}`)?.focus();
     }
-    const badMax = data.students.find((st) => {
+    const badMax = students.find((st) => {
       const v = form.students[st.student_id];
       return ownTested(v) && !(toNumber(v.own_test_max) > 0);
     });
@@ -381,7 +358,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
       setError(`${badMax.name} 학생 시험지 만점은 0보다 커야 합니다.`);
       return document.getElementById(`rec-otm-${badMax.student_id}`)?.focus();
     }
-    const badScore = data.students.find((st) => {
+    const badScore = students.find((st) => {
       const v = form.students[st.student_id];
       return s.test_on && v.attendance !== '결석' && String(v.test_score).trim() !== '' && Number.isNaN(toNumber(v.test_score));
     });
@@ -389,7 +366,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
       setError(`${badScore.name} 학생 점수를 숫자로 입력해 주세요.`);
       return document.getElementById(`rec-ts-${badScore.student_id}`)?.focus();
     }
-    const overMax = data.students.find((st) => {
+    const overMax = students.find((st) => {
       const v = form.students[st.student_id];
       if (!s.test_on || v.attendance === '결석' || String(v.test_score).trim() === '') return false;
       const max = Number(v.test_own ? v.own_test_max : s.test_max_score);
@@ -412,7 +389,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         },
         prior: hasPriorHomework ? {
           assigned_date: prior.assigned_date,
-          checks: data.students.flatMap((st) => priorItemsForStudent(prior, st.student_id).map((it) => ({
+          checks: students.flatMap((st) => priorItemsForStudent(prior, st.student_id).map((it) => ({
             item_id: it.item_id,
             student_id: st.student_id,
             status: (form.checks[st.student_id] || {})[it.item_id] || ''
@@ -420,7 +397,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         } : null,
         homework_items: homeworkPayload(homework, homeworkBooks),
         ...(data.daily_plan ? { plan_done_status: form.plan_done } : {}),
-        students: data.students.map((st) => {
+        students: students.map((st) => {
           const v = form.students[st.student_id];
           const tested = s.test_on && v.attendance !== '결석' && String(v.test_score).trim() !== '';
           const own = v.progress_own && v.own_progress.trim() !== '' && v.own_progress.trim() !== classProgress;
@@ -462,7 +439,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
 
   // Ctrl+S (⌘S) saves; ignored while a dialog is open or nothing can be saved.
   const saveRef = useRef(save);
-  saveRef.current = () => { if (!saving && data.students.length && !document.querySelector('.modal')) save(); };
+  saveRef.current = () => { if (!saving && students.length && !document.querySelector('.modal')) save(); };
   useEffect(() => {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
@@ -550,16 +527,16 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         <div className="card-head">
           <h2>학생별 기록</h2>
           <span className="cluster">
-            {data.students.length > 1 ? <span className="hint desktop-only">↑↓ 키로 학생 이동</span> : null}
-            <span className="muted">출석 {presentCount}/{data.students.length}명</span>
+            {students.length > 1 ? <span className="hint desktop-only">↑↓ 키로 학생 이동</span> : null}
+            <span className="muted">출석 {presentCount}/{students.length}명</span>
           </span>
         </div>
         {data.on_leave && data.on_leave.length ? (
           <p className="hint">휴원 학생 {data.on_leave.length}명({data.on_leave.map((s) => s.name).join(', ')})은 명단에서 뺐습니다.</p>
         ) : null}
-        {data.students.length ? (
+        {students.length ? (
           <div className="student-rows" onKeyDown={onStudentRowsKey}>
-            {data.students.map((st) => {
+            {students.map((st) => {
               const v = form.students[st.student_id];
               const absent = v.attendance === '결석';
               const grade = v.assignment_manual || autoGrade(st.student_id);
@@ -695,7 +672,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.students.map((st) => {
+                  {students.map((st) => {
                     const replace = !!(prior.replace_by_student && prior.replace_by_student[st.student_id]);
                     const personal = ((prior.personal_items_by_student && prior.personal_items_by_student[st.student_id]) || []).filter((it) => it.item_id);
                     const absentToday = form.students[st.student_id].attendance === '결석';
@@ -761,7 +738,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         </span>
         <span className="cluster save-actions">
           {data.recorded_count || savedOnce ? <button type="button" className="btn secondary" onClick={() => setReports(true)} disabled={dirty}>일일 보고서</button> : null}
-          <button type="button" className="btn" onClick={save} disabled={saving || !data.students.length} title="저장 (Ctrl+S)">{saving ? '저장 중…' : '저장'}</button>
+          <button type="button" className="btn" onClick={save} disabled={saving || !students.length} title="저장 (Ctrl+S)">{saving ? '저장 중…' : '저장'}</button>
         </span>
       </div>
       {reports ? <DailyReportsModal classId={cls.class_id} className={cls.class_name} date={data.date} onClose={() => setReports(false)} /> : null}
@@ -771,7 +748,11 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
 
 /** `onGuard(fn)` registers an async "ok to leave?" check for the page's own date buttons; `onGuard(null)` on unmount. */
 export default function LessonRecorder({ classId, date, today, backHref, onGoDate, onGuard }) {
-  const state = useApi(() => api('getTodayClassSession', date, classId), [classId, date]);
+  // Another screen saving (an approved AI 비서 proposal) asks every screen to reload. With unsaved
+  // edits here that reload would rebuild the form and drop them, so it waits and a notice is shown.
+  const dirtyRef = useRef(false);
+  const setDirty = useCallback((dirty) => { dirtyRef.current = dirty; }, []);
+  const state = useApi(() => api('getTodayClassSession', date, classId), [classId, date], { holdReload: () => dirtyRef.current });
   // The error box's retry reloads `data`, which rebuilds the editor form, so it goes through the same guard.
   const guardRef = useRef(null);
   const registerGuard = useCallback((fn) => {
@@ -803,7 +784,13 @@ export default function LessonRecorder({ classId, date, today, backHref, onGoDat
               <button type="button" className="btn secondary sm" disabled={!d.next_meeting} aria-label={d.next_meeting ? `다음 수업 ${shortDate(d.next_meeting)}` : '다음 수업 없음'} onClick={() => goDate(d.next_meeting)}><span className="rec-nav-label">다음 수업 </span>▶</button>
             </div>
           </div>
-          <Editor key={`${d.class.class_id}:${d.date}`} data={d} onSaved={state.reload} onGoDate={onGoDate} onGuard={registerGuard} />
+          {state.stale ? (
+            <div className="notice-bar rec-stale" role="status">
+              <span>다른 곳(AI 비서 등)에서 기록이 바뀌었습니다. 이 화면은 바뀌기 전 내용이며, 지금 저장하면 이 수업일 기록은 이 화면의 내용으로 덮어씁니다.</span>
+              <button type="button" className="btn secondary sm" onClick={retry}>새로 불러오기</button>
+            </div>
+          ) : null}
+          <Editor key={`${d.class.class_id}:${d.date}`} data={d} onSaved={state.reload} onGoDate={onGoDate} onGuard={registerGuard} onDirtyChange={setDirty} />
         </>
       )}
     </Async>
