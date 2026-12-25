@@ -106,6 +106,12 @@ describe('owner-only service functions', () => {
       assert.equal(batched.status, 403, name + ' in apiBatch');
       assert.equal(batched.body.code, 'OWNER_ONLY', name + ' in apiBatch');
     }
+    // A name that is not a plain string never matches the owner list, and is never run either.
+    for (const odd of [['saveSettings'], { toString: 'saveSettings' }, 'saveSettings ', 'SaveSettings']) {
+      const res = await callApi('apiBatch', [{ name: odd, args: [{ academy_name: '구성원이 바꾼 이름' }] }]);
+      assert.equal(res.body.ok, false, JSON.stringify(odd));
+      assert.equal(res.body.error, '알 수 없는 API입니다.', JSON.stringify(odd));
+    }
     assert.equal(await snapshot(), before);
   });
 

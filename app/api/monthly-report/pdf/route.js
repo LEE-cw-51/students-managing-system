@@ -41,7 +41,7 @@ export async function POST(req) {
   }
 
   try {
-    const ctx = await serviceFor(session, req)((api) => ({ student: api.getStudent(studentId), settings: api.getSettings() }));
+    const ctx = await serviceFor(session, req)((api) => ({ student: api.getStudent(studentId), settings: api.getSettings() }), { read: true });
     const set = ctx.settings || {};
     const studentName = ctx.student.name || '학생';
     const academy = set.academy_name || '학원';

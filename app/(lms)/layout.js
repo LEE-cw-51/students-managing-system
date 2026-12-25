@@ -12,7 +12,7 @@ export default async function LmsLayout({ children }) {
   if (!session) redirect('/login');
   let boot;
   try {
-    boot = await serviceFor(session)((api) => api.getShellBootstrap());
+    boot = await serviceFor(session)((api) => api.getShellBootstrap(), { read: true });
   } catch (e) {
     boot = { settings: {}, grades: [], today: '', search: { students: [], classes: [] }, error: e.message || String(e) };
   }

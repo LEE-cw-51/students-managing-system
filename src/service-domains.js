@@ -349,9 +349,21 @@ function ownerOnlyApiNames() {
   return OWNER_ONLY.slice();
 }
 
+/**
+ * Public names that only read, by how they are named. /api/[name] loads the data for these without
+ * waiting for the workspace lock (lib/store.js withService, options.read). A name listed here that
+ * writes after all is still saved correctly, only slower: the call is run a second time under the lock.
+ */
+function readApiNames() {
+  return publicApiNames().filter(function (name) {
+    return /^(get|list|find|preview)[A-Z]/.test(name);
+  });
+}
+
 module.exports = {
   pickDomain: pickDomain,
   ownerOnlyApiNames: ownerOnlyApiNames,
+  readApiNames: readApiNames,
   ASSIGNMENTS_BAG: ASSIGNMENTS_BAG,
   EXAM_PERIODS_BAG: EXAM_PERIODS_BAG,
   MAKEUP_BAG: MAKEUP_BAG,
