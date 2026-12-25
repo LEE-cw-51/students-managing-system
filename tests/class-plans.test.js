@@ -365,7 +365,7 @@ describe('one draft button', () => {
     demo.students.forEach((s) => api.updateStudent({ ...s, school: '한빛중학교' }));
     api.saveSchoolExam({ school_year: '2026', semester: '2', exam_type: '중간', school: '한빛중학교', grade: '중2', exam_date: '2026-10-05', exam_end_date: '2026-10-08', math_exam_date: '2026-10-06', scope: '한빛중학교 교과서 3단원' });
     const cls = api.updateClass({ ...made.cls, class_name: '김철수 집중반' });
-    api.saveClassSession({ class_id: cls.class_id, lesson_date: '2026-09-14', progress: '이영희 질문으로 삼각형 복습' });
+    api.saveClassSession({ class_id: cls.class_id, lesson_date: '2026-09-14', progress: '이영희 질문으로 삼각형 복습 (어머니 010-1234-5678)' });
     api.closeStudentClass({ student_id: demo.students[0].student_id, class_id: cls.class_id, end_date: '2026-09-14' });
     return { ...made, cls };
   }
@@ -389,6 +389,7 @@ describe('one draft button', () => {
     assert.match(out, /SCH1/);
     assert.match(out, /S2 집중반/);
     assert.match(out, /S3 질문으로 삼각형 복습/);
+    assert.equal(out.includes('1234'), false, 'a phone number typed into a progress note stays here');
     assert.match(sent[0].messages[0].content, /별칭 규칙/);
     const input = JSON.parse(sent[0].messages[1].content.slice(sent[0].messages[1].content.indexOf('{')));
     assert.deepEqual(input.students.map((s) => s.ref), ['S2', 'S3'], 'each student row carries the workspace alias');

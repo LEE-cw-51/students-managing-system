@@ -26,6 +26,91 @@ LMS.AGENT_SOURCE_MCP = 'mcp';
 LMS.AGENT_SOURCE_ASSISTANT = 'assistant';
 // Connector turns start with this; rows saved before `source` existed are told apart by it.
 LMS.MCP_MESSAGE_PREFIX = '[Claude 커넥터]';
+// What the AI reads in place of counseling text, of a change line that quotes stored text, and of a
+// phone number, unless the workspace allowed real names (Settings real_name_ai).
+LMS.COUNSELING_OMITTED = '(상담 원문은 외부 AI에 보내지 않습니다)';
+LMS.AI_CHANGE_OMITTED = '(변경 내용은 외부 AI에 보내지 않습니다)';
+LMS.PHONE_OMITTED = '(전화번호 생략)';
+// Write tools whose change line can quote counseling text or a phone number. Their previews always
+// give ai_text, the line the AI may read; a stored call of one of them without it was saved before
+// ai_text existed and goes out with no detail.
+LMS.AGENT_AI_LINE_TOOLS = ['create_counseling', 'update_counseling', 'delete_counseling', 'update_task_status', 'update_student'];
+
+// Full-width digits, the many dashes and special spaces read as their plain forms. One character for
+// one, so a place found in the plain text is the same place in the original.
+function plainForPhones_(text) {
+  return text
+    .replace(/[\uFF10-\uFF19]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+    .replace(/[\u2010-\u2015\u2212\uFF0D\u301C\uFF5E~]/g, '-')
+    .replace(/[\t\u00A0\u2000-\u200A\u202F\u3000]/g, ' ')
+    .replace(/\uFF08/g, '(').replace(/\uFF09/g, ')').replace(/\uFF0B/g, '+').replace(/\uFF0E/g, '.');
+}
+
+var PHONE_RES_ = (function () {
+  var sep = '[ ().\\-_]{0,3}';
+  var rest = sep + '\\d{3,4}' + sep + '\\d{4}(?!\\d)';
+  // A prefix may stand in brackets of its own: (010) 1234-5678.
+  function prefixed(prefix) { return '(?:\\((?:' + prefix + ')\\)|(?:' + prefix + '))' + rest; }
+  // Mobile, internet and safe numbers: long enough prefixes to be taken wherever they stand.
+  var mobile = '01[016789]|0(?:50\\d|30\\d|60|70|80)';
+  // Seoul 02 and the other area codes: not inside a date, a time or a decimal (2026-02-1234).
+  var area = '0(?:2|[3-6][1-5])';
+  var abroad = '\\+82' + sep + '0?' + sep + '(?:1[016789]|50\\d|70|80|2|[3-6][1-5])|(?<!\\d)82-?1[016789]';
+  return [
+    new RegExp('(?<!\\d|0\\.)' + prefixed(abroad), 'g'),
+    new RegExp('(?<!\\d|0\\.)' + prefixed(mobile), 'g'),
+    new RegExp('(?<!\\d[-.:/]?)' + prefixed(area), 'g'),
+    // Nationwide business numbers. 1600 and 1800 are left out: 1800-2000 is a time or an amount.
+    /(?<!\d[-.:/]?)1(?:5(?:22|44|66|77|88|99)|6(?:44|61|66|70|88)|8(?:11|33|55|77|99))-\d{4}(?![\d-])/g,
+    // The beginning of a number that a cut text ends with: "어머니 010-2222-33…".
+    new RegExp('(?<!\\d[-.:/]?|_)\\(?(?:\\+82|0[1-8])(?:' + sep + '\\d)+' + sep + '(?=…)', 'g')
+  ];
+})();
+
+/**
+ * Text with the phone numbers it can recognise replaced by LMS.PHONE_OMITTED: mobile, 070, 050x, 080,
+ * area codes, +82 and 15xx-xxxx, with any usual separator or none, and one cut off by "…". A number
+ * written without its prefix (1234-5678) cannot be told from a range and stays.
+ */
+LMS.maskPhones = function (value) {
+  return PHONE_RES_.reduce(function (text, re) {
+    var plain = plainForPhones_(text);
+    var out = '';
+    var from = 0;
+    plain.replace(re, function (hit) {
+      var at = arguments[arguments.length - 2];
+      out += text.slice(from, at) + LMS.PHONE_OMITTED;
+      from = at + hit.length;
+      return hit;
+    });
+    return out + text.slice(from);
+  }, LMS.toStr(value));
+};
+
+/** True when a value (text, list or object) holds one of the texts the AI reads in place of withheld data. */
+LMS.hasOmittedText = function (value) {
+  if (typeof value === 'string') {
+    // Without the brackets: a model that writes the text back may drop them.
+    return [LMS.COUNSELING_OMITTED, LMS.AI_CHANGE_OMITTED, LMS.PHONE_OMITTED].some(function (t) { return value.indexOf(t.slice(1, -1)) >= 0; });
+  }
+  if (!value || typeof value !== 'object') return false;
+  return Object.keys(value).some(function (k) { return LMS.hasOmittedText(value[k]); });
+};
+
+/**
+ * The line of one proposed change as the AI may read it when real names are off.
+ * call: { tool, label, text, ai_text } (a preview with its tool, or a stored proposal call).
+ */
+LMS.agentChangeForAi = function (call) {
+  var c = call || {};
+  var line = LMS.toStr(c.ai_text);
+  if (!line) {
+    line = LMS.AGENT_AI_LINE_TOOLS.indexOf(LMS.toStr(c.tool)) >= 0
+      ? (LMS.toStr(c.label) || '변경') + ' ' + LMS.AI_CHANGE_OMITTED
+      : LMS.toStr(c.text);
+  }
+  return LMS.maskPhones(line);
+};
 // Applying or rejecting a proposal already settled some other way (applied, rejected, failed).
 LMS.AGENT_PROPOSAL_SETTLED = 'AGENT_PROPOSAL_SETTLED';
 // Error codes the API passes to the browser (lib/api-error.js maps them to HTTP statuses).
@@ -125,14 +210,31 @@ LMS.createAgent = function (ctx) {
     return hit ? { conversation_id: hit.conversation_id } : null;
   }
 
-  /** Server-only: the last messages of a conversation as model history ({ role, content }). */
-  function getAgentHistory(conversationId, limit) {
+  /**
+   * Server-only: the last messages of a conversation as model history ({ role, content }).
+   * forAi: real names are off, so a turn the Claude connector put up is given as the lines the AI
+   * may read (LMS.agentChangeForAi) and not as the stored message, which quotes the change in full
+   * for the teacher. A teacher's own message that happens to start like one is given as typed.
+   */
+  function getAgentHistory(conversationId, limit, forAi) {
     if (!conversationId) return [];
     var conv = LMS.findById(table('AgentConversations'), 'conversation_id', conversationId);
     if (!conv) throw conversationNotFound_();
     var proposals = table('AgentProposals');
-    return conversationMessages(conversationId).slice(-(limit || LMS.AGENT_HISTORY_LIMIT)).map(function (m) {
+    var all = conversationMessages(conversationId);
+    var from = Math.max(0, all.length - (limit || LMS.AGENT_HISTORY_LIMIT));
+    return all.slice(from).map(function (m, i) {
       var content = LMS.toStr(m.content);
+      if (forAi && m.role !== 'assistant' && content.indexOf(LMS.MCP_MESSAGE_PREFIX) === 0) {
+        // The proposal hangs on the reply saved with this message; a connector turn always has one.
+        var reply = all[from + i + 1];
+        var put = reply && reply.proposal_id ? LMS.findById(proposals, 'proposal_id', reply.proposal_id) : null;
+        var typed = reply && (put ? proposalSource_(put, [conv]) !== LMS.AGENT_SOURCE_MCP : !reply.proposal_id);
+        if (!typed) {
+          var lines = put && Array.isArray(put.calls) ? put.calls.map(LMS.agentChangeForAi) : [LMS.AI_CHANGE_OMITTED];
+          content = LMS.MCP_MESSAGE_PREFIX + ' ' + lines.join('\n');
+        }
+      }
       var p = m.proposal_id ? LMS.findById(proposals, 'proposal_id', m.proposal_id) : null;
       if (p) content += '\n[변경 제안 ' + p.proposal_id + ' 상태: ' + p.status + ']';
       return { role: m.role === 'assistant' ? 'assistant' : 'user', content: content };
@@ -317,7 +419,11 @@ LMS.createAgent = function (ctx) {
     var calls = (Array.isArray(data.calls) ? data.calls : []).map(function (c) {
       // Attached preview wins: AI write turns preview once upstream (ai-propose).
       var preview = c.preview ? c.preview : previewAgentAction(c.tool, c.args);
-      return { tool: c.tool, label: LMS.agentActions.get(c.tool).label, args: preview.args, target: preview.target, before: preview.before, after: preview.after, text: preview.text };
+      var call = { tool: c.tool, label: LMS.agentActions.get(c.tool).label, args: preview.args, target: preview.target, before: preview.before, after: preview.after, text: preview.text };
+      // The line the AI may read, kept only where it differs from the teacher's (LMS.agentChangeForAi).
+      if (preview.ai_text && preview.ai_text !== preview.text) call.ai_text = LMS.toStr(preview.ai_text);
+      else if (LMS.AGENT_AI_LINE_TOOLS.indexOf(LMS.toStr(c.tool)) >= 0) call.ai_text = LMS.toStr(preview.text);
+      return call;
     });
     if (calls.length) {
       var proposals = table('AgentProposals');
@@ -452,7 +558,7 @@ LMS.createAgent = function (ctx) {
         title: conv ? LMS.toStr(conv.title) : '',
         created_at: p.created_at,
         calls: (Array.isArray(p.calls) ? p.calls : []).map(function (c) {
-          return { tool: LMS.toStr(c.tool), label: LMS.toStr(c.label), text: LMS.toStr(c.text) };
+          return { tool: LMS.toStr(c.tool), label: LMS.toStr(c.label), text: LMS.toStr(c.text), ai_text: LMS.agentChangeForAi(c) };
         })
       };
     });

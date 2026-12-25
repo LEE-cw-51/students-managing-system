@@ -807,7 +807,10 @@ LMS.createViews = function (ctx) {
     return first ? LMS.toStr(first.start_date) : '';
   }
 
-  /** Student list with today's classes, badges, last lesson and the next school exam. */
+  /**
+   * Student list with today's classes, badges, last lesson and the next school exam.
+   * filter.skip_phones: query matches names and schools only.
+   */
   function getStudentList(filter) {
     filter = filter || {};
     var today = store.today();
@@ -819,7 +822,7 @@ LMS.createViews = function (ctx) {
       if (filter.status && LMS.toStr(s.status) !== filter.status) return false;
       if (filter.grade && LMS.toStr(s.grade) !== filter.grade) return false;
       if (q) {
-        var hay = (LMS.toStr(s.name) + LMS.toStr(s.school) + LMS.toStr(s.parent_phone) + LMS.toStr(s.student_phone)).toLowerCase().replace(/\s+/g, '');
+        var hay = (LMS.toStr(s.name) + LMS.toStr(s.school) + (filter.skip_phones ? '' : LMS.toStr(s.parent_phone) + LMS.toStr(s.student_phone))).toLowerCase().replace(/\s+/g, '');
         if (hay.indexOf(q) === -1) return false;
       }
       return true;

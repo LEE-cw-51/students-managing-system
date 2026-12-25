@@ -34,7 +34,30 @@ function setup() {
     student_id: park.student_id, kind: '학부모', counsel_date: '2026-09-10', title: COUNSEL_TITLE, content: COUNSEL_TEXT
   });
   const run = async (fn) => fn(api);
-  return { api, park, choi, run };
+  return { api, park, choi, run, cls, store };
+}
+
+const FOLLOW = '아버지께 재통화 약속';
+const PHONES = ['010-1234-5678', '01098765432', '010-2222-3333', '02-555-0199'];
+const NEW_PHONE = '010-7777-8888';
+
+/** setup() plus what must not reach the AI by any path: a counseling follow-up task and phone numbers. */
+function sensitiveSetup() {
+  const made = setup();
+  const { api, park } = made;
+  api.updateStudent({ ...api.getStudent(park.student_id), parent_phone: PHONES[0], student_phone: PHONES[1], memo: `어머니 ${PHONES[2]}, 집 ${PHONES[3]}` });
+  const note = api.getCounselingNotes(park.student_id)[0];
+  api.saveCounselingNote({ ...note, follow_up_date: '2026-09-20', follow_up_title: FOLLOW });
+  const task = api.getDayAgenda('2026-09-20').items.find((i) => i.source === 'counseling');
+  assert.ok(task && task.title === FOLLOW, 'the note made a follow-up task');
+  return { ...made, note: api.getCounselingNotes(park.student_id)[0], task };
+}
+
+const digits = (text) => String(text).replace(/[^0-9]/g, '');
+/** Secrets of sensitiveSetup found in a text: names, counseling text, the follow-up title, any phone number. */
+function leaksAll(text) {
+  const numbers = digits(text);
+  return leaks(text).concat([FOLLOW].filter((x) => text.includes(x)), PHONES.concat(NEW_PHONE).filter((p) => numbers.includes(digits(p))));
 }
 
 /** Fake provider like tests/agent.test.js: scripted replies, records everything the model is given. */
@@ -241,11 +264,16 @@ describe('AI assistant payload without real names', () => {
     assert.ok((await text('list_pending_proposals', {})).includes(COUNSEL_TEXT));
   });
 
-  it('leaves the change line of other tools as it is, and gives no detail when the line is not the expected shape', () => {
-    const { counselingChangeForAi } = require('../lib/ai-alias.js');
-    assert.equal(counselingChangeForAi('create_task', '할 일 추가: 교재 주문'), '할 일 추가: 교재 주문');
-    assert.equal(counselingChangeForAi('update_counseling', '형식이 바뀐 문장: 비밀 내용'), `상담 기록 수정 ${COUNSELING_OMITTED}`);
-    assert.equal(counselingChangeForAi('delete_counseling', ''), `상담 기록 삭제 ${COUNSELING_OMITTED}`);
+  it('the line of a change for the AI: its own where the tool gives one, no detail for a sensitive tool saved without one', () => {
+    assert.equal(LMS.agentChangeForAi({ tool: 'create_task', label: '할 일 추가', text: '할 일 추가: 교재 주문' }), '할 일 추가: 교재 주문');
+    assert.equal(LMS.agentChangeForAi({ tool: 'update_counseling', label: '상담 기록 수정', text: '비밀 내용', ai_text: 'S1 상담 기록 수정' }), 'S1 상담 기록 수정');
+    // Saved before ai_text existed: the stored line quotes the note, so none of it goes out.
+    for (const tool of LMS.AGENT_AI_LINE_TOOLS) {
+      const line = LMS.agentChangeForAi({ tool, label: LMS.agentActions.get(tool).label, text: `${COUNSEL_TEXT} ${PHONES[0]}` });
+      assert.equal(line, `${LMS.agentActions.get(tool).label} ${LMS.AI_CHANGE_OMITTED}`);
+    }
+    // Any other line still loses a phone number.
+    assert.equal(LMS.agentChangeForAi({ tool: 'create_task', text: `할 일 추가 「${PHONES[0]}로 전화」` }), `할 일 추가 「${LMS.PHONE_OMITTED}로 전화」`);
   });
 
   it('sends real names and counseling text once the setting is on', async () => {
@@ -258,6 +286,287 @@ describe('AI assistant payload without real names', () => {
     await runAgentTurn({ message: `${NAME} 상담 기록` }, run, { provider: ai.provider });
     assert.equal(ai.turns[0].message, `${NAME} 상담 기록`);
     assert.ok(ai.results[0][0].content.includes(COUNSEL_TEXT));
+  });
+});
+
+describe('phone numbers in text for the AI', () => {
+  it('masks mobile, +82 and area-code numbers however they are written', () => {
+    const P = LMS.PHONE_OMITTED;
+    assert.equal(LMS.maskPhones('어머니 010-1234-5678, 아버지 01098765432'), `어머니 ${P}, 아버지 ${P}`);
+    assert.equal(LMS.maskPhones('010 1234 5678 / 010.1234.5678 / 011-123-4567'), `${P} / ${P} / ${P}`);
+    assert.equal(LMS.maskPhones('+82 10-1234-5678, +821012345678'), `${P}, ${P}`);
+    assert.equal(LMS.maskPhones('집 02-555-0199, 학원 031-123-4567, 02)555-0199'), `집 ${P}, 학원 ${P}, ${P}`);
+  });
+
+  it('masks safe, internet and business numbers, brackets, spaced and full-width forms', () => {
+    const P = LMS.PHONE_OMITTED;
+    for (const phone of [
+      '0507-1234-5678', '070-1234-5678', '080-123-4567', '(010) 1234-5678', '(02) 555-0199', '010 - 1234 - 5678', '010–2222–3333',
+      '031 123 4567', '02 555 0199', '0212345678', '0311234567', '+82 2-555-0199', '+82 (0)10-1234-5678', '82-10-1234-5678',
+      '010_1234_5678', '０１０－１２３４－５６７８', '1588-1234'
+    ]) assert.equal(LMS.maskPhones(`이모-${phone} 저녁`), `이모-${P} 저녁`, phone);
+  });
+
+  it('masks the beginning of a number that a cut text ends with', () => {
+    const P = LMS.PHONE_OMITTED;
+    for (const cut of ['010-2222-33', '010-222', '010-4552-', '0109876', '0507-12', '031-12']) assert.equal(LMS.maskPhones(`연락처 ${cut}… → 완료`), `연락처 ${P}… → 완료`, cut);
+    for (const text of ['2026-01-05…', '수업 07:30…', 'LSN_010123…']) assert.equal(LMS.maskPhones(text), text);
+  });
+
+  it('leaves dates, ids, times, scores and ranges as they are', () => {
+    for (const text of [
+      '1800-2000원', '1600-1800', '2025-2026', '0.0101234567', '2026.02.100 1000', 'p.032 - 041, 1200',
+      '2026-09-10', '2026-09-10T01:02:03.456Z', 'STU_000001', 'TSK-0003', 'LSN_010123', '18:00-20:00',
+      '쎈 010쪽~0123쪽', '1790101234567', '점수 80/100', '2026-02-1234', '0.012345678', '문제 31-123-4567번'
+    ]) assert.equal(LMS.maskPhones(text), text);
+  });
+});
+
+describe('counseling text and phone numbers on every AI path', () => {
+  const { AGENT_TOOLS, getAgentTool } = require('../lib/agent-tools.js');
+  const { outboundToolResult } = require('../lib/ai-alias.js');
+  const { handleToolCall } = require('../lib/mcp-server.js');
+  const connector = (run) => async (name, args) => {
+    const res = await handleToolCall(name, args, { run, mode: 'proposal', rateLimit: 0 });
+    assert.notEqual(res.isError, true, res.content[0].text);
+    return res.content[0].text;
+  };
+  const cards = (api) => api.listPendingProposals().map((p) => p.calls.map((c) => c.text).join('\n')).join('\n');
+
+  it('no read tool of either surface returns them, whichever tool the rows come through', () => {
+    const { api, park, cls, note, task, store } = sensitiveSetup();
+    const makeup = api.saveMakeupSession({ makeup_date: '2026-09-21', kind: '학생', student_id: park.student_id, title: `${NAME} 보강`, memo: `어머니 ${PHONES[2]}` });
+    const period = api.saveExamPeriod({ title: '2학기 중간', start_date: '2026-09-21', end_date: '2026-10-10' });
+    const book = createAliasBook(api.getStudents());
+    const value = {
+      makeup_id: makeup.makeup_id, exam_period_id: period.exam_period_id,
+      student_id: park.student_id, class_id: cls.class_id, note_id: note.note_id, task_id: task.task_id,
+      date: '2026-09-20', start_date: '2026-09-01', end_date: '2026-09-30', month: '2026-09', year: 2026, query: '박'
+    };
+    const ran = [];
+    const failed = [];
+    const carried = { follow: [], note: [] };
+    for (const tool of AGENT_TOOLS.filter((t) => t.kind === 'read')) {
+      const props = Object.keys((tool.parameters && tool.parameters.properties) || {});
+      const required = (tool.parameters && tool.parameters.required) || [];
+      const full = Object.fromEntries(props.filter((k) => k in value).map((k) => [k, value[k]]));
+      const least = Object.fromEntries(required.filter((k) => k in value).map((k) => [k, value[k]]));
+      for (const args of [full, least]) {
+        let result;
+        try {
+          result = tool.call(api, args);
+        } catch (e) {
+          failed.push(tool.name);
+          continue;
+        }
+        ran.push(tool.name);
+        const raw = JSON.stringify(result);
+        if (raw.includes(FOLLOW)) carried.follow.push(tool.name);
+        if (raw.includes(COUNSEL_TITLE)) carried.note.push(tool.name);
+        assert.deepEqual(leaksAll(JSON.stringify(outboundToolResult(result, book))), [], `${tool.name} ${JSON.stringify(args)}`);
+      }
+    }
+    // The sweep is only worth something if the rows really came through these tools before redaction.
+    for (const name of ['get_day_agenda', 'get_today_board', 'get_student_profile', 'get_counseling_notes']) {
+      assert.ok(carried.follow.includes(name), `${name} carried the follow-up title`);
+    }
+    assert.ok(carried.note.includes('get_day_agenda'), 'the task memo quotes the note title');
+    const never = [...new Set(failed)].filter((name) => !ran.includes(name));
+    assert.deepEqual(never, [], 'every read tool ran');
+
+    // The same follow-up once its day has passed is listed as overdue.
+    const later = LMS.createService({ ...store, today: () => '2026-09-25' });
+    const board = getAgentTool('get_today_board').call(later, { date: '2026-09-25' });
+    assert.equal(board.overdue_tasks[0].title, FOLLOW);
+    assert.deepEqual(leaksAll(JSON.stringify(outboundToolResult(board, book))), []);
+  });
+
+  it('a stored text that is cut to 40 characters or to a preview does not end with part of a number', async () => {
+    const { api, park, cls, run } = sensitiveSetup();
+    api.saveSettings({ mcp_write_mode: 'proposal' });
+    const send = connector(run);
+    // Every place the cut can fall inside the number.
+    for (let pad = 26; pad <= 40; pad++) {
+      api.updateStudent({ ...api.getStudent(park.student_id), memo: '가'.repeat(pad) + ' 010-2222-3333 저녁 통화' });
+      const sent = JSON.parse(await send('update_student', { student_id: park.student_id, memo: '새 메모' })).change;
+      assert.match(sent, /가가가/);
+      assert.doesNotMatch(sent, /010|2222/, sent);
+      const lesson = api.saveLesson({ lesson_date: '2026-09-07', student_id: park.student_id, class_id: cls.class_id, attendance: '출석', special_note: '나'.repeat(pad) + ' 010-2222-3333 통화' });
+      const edited = JSON.parse(await send('update_lesson', { lesson_id: lesson.lesson_id, special_note: '통화 완료' })).change;
+      assert.doesNotMatch(edited, /010|2222/, edited);
+    }
+    for (let pad = 66; pad <= 80; pad++) {
+      api.saveMonthlyReport({ student_id: park.student_id, year: 2026, month: 9, report_text: '다'.repeat(pad) + '010-2222-3333 문의', status: '임시' });
+      const board = await send('get_monthly_report_board', { month: '2026-09' });
+      assert.match(board, /다다다/);
+      assert.doesNotMatch(board, /다010|2222/, board);
+    }
+  });
+
+  it('refuses a change that would save a placeholder over the text it stands for', async () => {
+    const { api, park, note, run } = sensitiveSetup();
+    api.saveSettings({ mcp_write_mode: 'proposal' });
+    const refused = async (name, args) => {
+      const res = await handleToolCall(name, args, { run, mode: 'proposal', rateLimit: 0 });
+      assert.equal(res.isError, true, name);
+      assert.match(res.content[0].text, /강사가 앱에서 직접/);
+    };
+    await refused('update_student', { student_id: park.student_id, memo: `어머니 ${LMS.PHONE_OMITTED}, 알레르기 있음` });
+    await refused('update_student', { student_id: park.student_id, parent_phone: '전화번호 생략' });
+    await refused('update_counseling', { note_id: note.note_id, content: `${COUNSELING_OMITTED} 추가 내용` });
+    const ai = scriptedProvider([
+      { toolCalls: [call('c1', 'create_counseling', { student_id: park.student_id, kind: '학생', counsel_date: '2026-09-12', content: COUNSELING_OMITTED })] },
+      { text: '못 했습니다.' }
+    ]);
+    const out = await runAgentTurn({ message: '상담 추가' }, run, { provider: ai.provider });
+    assert.equal(ai.results[0][0].isError, true);
+    assert.equal(out.message.proposal, null);
+    assert.deepEqual(api.listPendingProposals(), []);
+  });
+
+  it('an error of the connector names no one', async () => {
+    const { api, park, run } = sensitiveSetup();
+    api.saveSettings({ mcp_write_mode: 'proposal' });
+    api.updateStudent({ ...api.getStudent(park.student_id), status: '퇴원' });
+    const fail = () => handleToolCall('archive_student', { student_id: park.student_id }, { run, mode: 'proposal', rateLimit: 0 });
+    const res = await fail();
+    assert.equal(res.isError, true);
+    assert.match(res.content[0].text, /^S1 /);
+    assert.deepEqual(leaksAll(res.content[0].text), []);
+    api.saveSettings({ real_name_ai: 'on' });
+    assert.ok((await fail()).content[0].text.includes(NAME));
+  });
+
+  it('the AI cannot find a student by phone number, the teacher can', async () => {
+    const { api, park, run } = sensitiveSetup();
+    const send = connector(run);
+    const found = async (query) => JSON.parse(await send('search_students', { query }));
+    const byPhone = await found('5678');
+    assert.equal(byPhone.count, 0);
+    assert.match(byPhone.note, /전화번호로는 찾지 않습니다/);
+    assert.equal((await found(NAME)).count, 1);
+    assert.equal((await found(NAME)).note, undefined);
+    assert.equal((await found('SCH1')).count, 2);
+    assert.deepEqual(api.getStudentList({ query: '5678' }).map((s) => s.student_id), [park.student_id]);
+    api.saveSettings({ real_name_ai: 'on' });
+    assert.equal((await found('5678')).count, 1);
+  });
+
+  it('the same change twice, and deleting a note with a follow-up, say no more than the first', async () => {
+    const { api, note, task, run } = sensitiveSetup();
+    api.saveSettings({ mcp_write_mode: 'proposal' });
+    const deleted = await connector(run)('delete_counseling', { note_id: note.note_id });
+    assert.deepEqual(leaksAll(deleted), [], deleted);
+    assert.match(deleted, /후속 할 일\(2026-09-20\) 취소/);
+    const again = { task_id: task.task_id, status: '완료' };
+    const ai = scriptedProvider([
+      { toolCalls: [call('c1', 'update_task_status', again), call('c2', 'update_task_status', again)] },
+      { text: '승인해 주세요.' }
+    ]);
+    await runAgentTurn({ message: '완료' }, run, { provider: ai.provider });
+    assert.match(ai.results[0][1].content, /이미 승인 대기/);
+    assert.deepEqual(leaksAll(outbound(ai)), []);
+  });
+
+  it('a message the teacher types is sent as typed even when it starts like a connector turn', async () => {
+    const { run } = sensitiveSetup();
+    const typed = `${LMS.MCP_MESSAGE_PREFIX} 연결이 뭐야?`;
+    const first = scriptedProvider([{ text: '설명입니다.' }]);
+    const a = await runAgentTurn({ message: typed }, run, { provider: first.provider });
+    const second = scriptedProvider([{ text: '네.' }]);
+    await runAgentTurn({ conversationId: a.conversation_id, message: '이어서' }, run, { provider: second.provider });
+    assert.equal(second.turns[0].history[0].content, typed);
+  });
+
+  it('keeps what is not counseling text: a task the teacher made, and the day, kind and state of a follow-up', () => {
+    const { api, park } = sensitiveSetup();
+    api.saveTask({ due_date: '2026-09-20', kind: 'counsel_parent', title: '학부모 면담 자료 준비', student_id: park.student_id });
+    const book = createAliasBook(api.getStudents());
+    const agenda = outboundToolResult(getAgentTool('get_day_agenda').call(api, { date: '2026-09-20' }), book);
+    const follow = agenda.items.find((i) => i.source === 'counseling');
+    assert.deepEqual([follow.title, follow.memo, follow.kind, follow.status, follow.student_name], [COUNSELING_OMITTED, COUNSELING_OMITTED, 'counsel_parent', '예정', 'S1']);
+    assert.ok(follow.task_id, 'the AI can still mark it done');
+    assert.equal(agenda.items.find((i) => i.source === 'manual').title, '학부모 면담 자료 준비');
+  });
+
+  it('a proposed change of a follow-up task or a phone number tells the AI that it changes, not the stored text', async () => {
+    const { api, park, task, note, run } = sensitiveSetup();
+    api.saveSettings({ mcp_write_mode: 'proposal' });
+    const send = connector(run);
+    const done = await send('update_task_status', { task_id: task.task_id, status: '완료' });
+    const phone = await send('update_student', { student_id: park.student_id, parent_phone: NEW_PHONE, grade: '중3' });
+    const added = await send('create_counseling', { student_id: park.student_id, kind: '학생', counsel_date: '2026-09-12', title: COUNSEL_TITLE, content: COUNSEL_TEXT, follow_up_date: '2026-09-25', follow_up_title: FOLLOW });
+    const edited = await send('update_counseling', { note_id: note.note_id, follow_up_title: '새 후속' });
+    const listed = await send('list_pending_proposals', {});
+    for (const sent of [done, phone, added, edited, listed]) assert.deepEqual(leaksAll(sent), [], sent);
+    assert.match(done, /S1 · 상담 후속 할 일 .*: 예정 → 완료/);
+    assert.match(phone, /학부모 전화 변경/);
+    assert.match(phone, /학년 중2 → 중3/, 'what is not a phone number is still told');
+    assert.match(added, /S1 · 2026-09-12 학생 상담 기록 추가 .*\(후속 할 일 2026-09-25\)/);
+    assert.match(edited, /후속 내용|후속/);
+    // The teacher's cards quote everything.
+    const shown = cards(api);
+    for (const part of [FOLLOW, PHONES[0], NEW_PHONE, COUNSEL_TITLE]) assert.ok(shown.includes(part), part);
+
+    // The in-app assistant gets the same line for the same change.
+    const ai = scriptedProvider([
+      { toolCalls: [call('c1', 'update_task_status', { task_id: task.task_id, status: '취소' })] },
+      { text: '승인해 주세요.' }
+    ]);
+    const out = await runAgentTurn({ message: '후속 할 일 취소해 줘' }, run, { provider: ai.provider });
+    assert.deepEqual(leaksAll(outbound(ai)), []);
+    assert.match(ai.results[0][0].content, /상담 후속 할 일/);
+    assert.ok(out.message.proposal.calls[0].text.includes(FOLLOW));
+  });
+
+  it('a turn the connector put up reaches the in-app assistant without the text it quotes', async () => {
+    const { api, park, note, run, store } = sensitiveSetup();
+    api.saveSettings({ mcp_write_mode: 'proposal' });
+    const send = connector(run);
+    await send('update_counseling', { note_id: note.note_id, title: '새 제목', content: '새 내용' });
+    const [pending] = api.listPendingProposals();
+    const follow = async (conversationId, through = run) => {
+      const ai = scriptedProvider([{ text: '확인했습니다.' }]);
+      await runAgentTurn({ conversationId, message: '이 제안 뭐였지?' }, through, { provider: ai.provider });
+      return ai.turns[0].history.map((h) => h.content).join('\n');
+    };
+    const history = await follow(pending.conversation_id);
+    assert.deepEqual(leaksAll(history), [], history);
+    assert.ok(history.includes(`${LMS.MCP_MESSAGE_PREFIX} S1 · 2026-09-10 상담 기록 수정 ${COUNSELING_OMITTED}`), history);
+    assert.ok(history.includes(`[변경 제안 ${pending.proposal_id} 상태: pending]`));
+    // The conversation the teacher opens is unchanged.
+    assert.ok(api.getAgentConversation(pending.conversation_id).messages[0].content.includes(COUNSEL_TEXT));
+
+    // A phone change, and a proposal saved before the AI line existed.
+    await send('update_student', { student_id: park.student_id, parent_phone: NEW_PHONE });
+    const second = api.listPendingProposals()[1];
+    assert.deepEqual(leaksAll(await follow(second.conversation_id)), []);
+    assert.ok(store.readTable('AgentProposals').every((p) => p.calls.every((c) => c.ai_text)), 'the AI line is stored with the call');
+    store.writeTable('AgentProposals', store.readTable('AgentProposals').map((p) => ({ ...p, calls: p.calls.map(({ ai_text, ...c }) => c) })));
+    const later = LMS.createService(store);
+    const runLater = async (fn) => fn(later);
+    const old = await follow(pending.conversation_id, runLater);
+    assert.deepEqual(leaksAll(old), [], old);
+    assert.ok(old.includes(`상담 기록 수정 ${LMS.AI_CHANGE_OMITTED}`), old);
+    const listed = await connector(runLater)('list_pending_proposals', {});
+    assert.deepEqual(leaksAll(listed), [], listed);
+    assert.ok(listed.includes(LMS.AI_CHANGE_OMITTED));
+  });
+
+  it('with real names on, all of it goes out as before', async () => {
+    const { api, task, note, run } = sensitiveSetup();
+    api.saveSettings({ mcp_write_mode: 'proposal', real_name_ai: 'on' });
+    const send = connector(run);
+    assert.ok((await send('update_task_status', { task_id: task.task_id, status: '완료' })).includes(FOLLOW));
+    assert.ok((await send('get_day_agenda', { date: '2026-09-20' })).includes(FOLLOW));
+    await send('update_counseling', { note_id: note.note_id, content: '새 내용' });
+    const pending = api.listPendingProposals()[1];
+    const ai = scriptedProvider([{ text: '확인했습니다.' }]);
+    await runAgentTurn({ conversationId: pending.conversation_id, message: '이어서' }, run, { provider: ai.provider });
+    assert.ok(ai.turns[0].history[0].content.includes(COUNSEL_TEXT));
+    const read = scriptedProvider([{ toolCalls: [call('c1', 'get_student_profile', { student_id: task.student_id })] }, { text: '확인했습니다.' }]);
+    await runAgentTurn({ message: '프로필' }, run, { provider: read.provider });
+    for (const part of [PHONES[2], PHONES[3], FOLLOW, COUNSEL_TEXT]) assert.ok(read.results[0][0].content.includes(part), part);
   });
 });
 
@@ -285,6 +594,13 @@ describe('monthly report AI payload without real names', () => {
     assert.ok(sent.includes(COUNSELING_OMITTED));
     assert.match(sent, /불안해함/);
     assert.ok(!sent.includes('부모님 연락처'), 'student memo is omitted when real names are off');
+    // A phone number typed into a lesson note does not go out either.
+    const noted = sensitiveSetup();
+    noted.api.saveLesson({ lesson_date: '2026-09-07', student_id: noted.park.student_id, class_id: noted.cls.class_id, attendance: '출석', special_note: `보강 문의 ${PHONES[0]}` });
+    const second = reply('ok');
+    await buildMonthlyAiSections(noted.api.getMonthlyReportContext(noted.park.student_id, 2026, 9), { config: CONFIG, fetch: second.fetch, students: noted.api.getStudents() });
+    assert.match(second.requests[0], /보강 문의/);
+    assert.deepEqual(leaksAll(second.requests[0]), []);
     assert.equal(out.text, `【학습 분석】\n${NAME} 학생은 성실합니다.`);
   });
 
