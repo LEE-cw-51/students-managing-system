@@ -604,8 +604,8 @@ describe('/api/mcp route', () => {
     const viewsOf = async () => (await listAuditLogs(teacher.wid)).filter((r) => r.action === 'student.view' && r.target === made.student_id);
     assert.equal((await viewsOf()).length, 0);
 
-    for (const [tool, expected] of [['get_student_profile', 1], ['get_student_lessons', 2], ['get_scores', 3]]) {
-      const res = await (await POST(rpc(callTool(tool, { student_id: made.student_id }), auth))).json();
+    for (const [tool, expected, more] of [['get_student_profile', 1], ['get_student_lessons', 2], ['get_scores', 3], ['get_monthly_stats', 4, { month: '2026-09' }]]) {
+      const res = await (await POST(rpc(callTool(tool, { student_id: made.student_id, ...more }), auth))).json();
       assert.equal(res.result.isError, undefined, `${tool}: ${res.result.content[0].text}`);
       const views = await viewsOf();
       assert.equal(views.length, expected, tool);
@@ -613,7 +613,7 @@ describe('/api/mcp route', () => {
     }
     // A list of students is not a view of one of them.
     await POST(rpc(callTool('search_students', { query: '열람기록' }), auth));
-    assert.equal((await viewsOf()).length, 3);
+    assert.equal((await viewsOf()).length, 4);
     // The other workspace's log has nothing of it, and no row carries the name.
     const all = await listAuditLogs(teacher.wid);
     assert.ok(!JSON.stringify(all).includes('열람기록학생'));

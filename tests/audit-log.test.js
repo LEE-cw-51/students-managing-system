@@ -207,16 +207,42 @@ describe('audit rows for changes the assistant proposed', () => {
     assert.ok(!JSON.stringify(rows).includes('제안으로'));
   });
 
-  it('a proposal that fails leaves no row for the change it did not make', async () => {
+  it('a proposal that fails part way leaves no row: what it had already done is undone with it', async () => {
     const audit = { actor: a.uid, ip };
-    const cls = await withService(a.wid, (api) => api.createClass({ class_name: '이미지운반' }));
+    const { cls, target } = await withService(a.wid, (api) => ({
+      cls: api.createClass({ class_name: '이미지운반' }),
+      target: api.createStudent({ ...STUDENT, name: '되돌아갈학생' })
+    }));
     const turn = await propose(APP_SESSION, {
-      message: '반 지워 줘', reply: '승인해 주세요', calls: [{ tool: 'delete_class', args: { class_id: cls.class_id } }]
+      message: '학생 고치고 반 지워 줘',
+      reply: '승인해 주세요',
+      calls: [
+        { tool: 'update_student', args: { student_id: target.student_id, memo: '남으면 안 되는 메모' } },
+        { tool: 'delete_class', args: { class_id: cls.class_id } }
+      ]
     }, serviceRunner(a.wid, audit));
+    // The class goes away meanwhile, so the second change fails after the first one ran.
     await withService(a.wid, (api) => api.deleteClass(cls.class_id));
-    const before = await actions(a.wid);
+    const before = (await rowsOf(a.wid)).length;
     await assert.rejects(apply(APP_SESSION, { proposal_id: turn.message.proposal.proposal_id }, serviceRunner(a.wid, audit)));
-    assert.deepEqual((await actions(a.wid)).filter((r) => r.startsWith('class.delete:')), before.filter((r) => r.startsWith('class.delete:')));
+    const added = (await rowsOf(a.wid)).slice(0, (await rowsOf(a.wid)).length - before).map((r) => `${r.action}:${r.target}`);
+    assert.ok(!added.includes(`student.edit:${target.student_id}`), added.join(' '));
+    assert.notEqual((await withService(a.wid, (api) => api.getStudent(target.student_id))).memo, '남으면 안 되는 메모');
+  });
+
+  it('approving through the route records the request IP like any other change', async () => {
+    const { POST } = await import('../app/api/agent/apply/route.js');
+    signIn(a);
+    const target = await withService(a.wid, (api) => api.createStudent({ ...STUDENT, name: '경로로승인할학생' }));
+    const turn = await propose(APP_SESSION, {
+      message: '메모 고쳐 줘', reply: '승인해 주세요', calls: [{ tool: 'update_student', args: { student_id: target.student_id, memo: '경로 승인' } }]
+    }, serviceRunner(a.wid));
+    const res = await POST(post('/api/agent/apply', { proposal_id: turn.message.proposal.proposal_id }));
+    assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+    const row = (await rowsOf(a.wid)).find((r) => r.action === 'student.edit' && r.target === target.student_id);
+    assert.ok(row, 'the approved edit is recorded');
+    assert.equal(row.actor_id, a.uid);
+    assert.equal(row.ip_hash, hashIp(ip));
   });
 
   it('a student\'s lessons, homework, grades or attendance asked for alone is a view of that student', async () => {
@@ -244,8 +270,15 @@ describe('audit rows for owner-only workspace changes', () => {
     assert.equal((await callApi('disconnectAllMcpConnections')).status, 200);
     // Asking to cut a connection that is not there changes nothing, so it records nothing.
     assert.equal((await callApi('revokeMcpConnection', 'no-such-grant')).status, 200);
+    // Cutting one connection records which one, and two in one batch are two rows.
+    const far = Date.now() + 3600e3;
+    await withService(a.wid, (api) => ['grant-one', 'grant-two', 'grant-three'].forEach((id) => api.saveOAuthGrant({ grant_id: id, client_name: 'Claude', exp_ms: far }, Date.now())));
+    assert.deepEqual((await callApi('revokeMcpConnection', 'grant-one')).body, { ok: true, data: true });
+    assert.equal((await callApi('apiBatch', [{ name: 'revokeMcpConnection', args: ['grant-two'] }, { name: 'revokeMcpConnection', args: ['grant-three'] }])).status, 200);
     const rows = (await rowsOf(a.wid)).slice(0, (await rowsOf(a.wid)).length - before).reverse();
-    assert.deepEqual(rows.map((r) => `${r.action}:${r.target}`), ['settings.save:', 'connector.disconnect:']);
+    assert.deepEqual(rows.map((r) => `${r.action}:${r.target}`), [
+      'settings.save:', 'connector.disconnect:', 'connector.disconnect:grant-one', 'connector.disconnect:grant-two', 'connector.disconnect:grant-three'
+    ]);
     rows.forEach((r) => assert.equal(r.actor_id, a.uid));
     assert.ok(!JSON.stringify(rows).includes('기록에남으면'));
   });
@@ -285,6 +318,34 @@ describe('audit rows from routes', () => {
     // Unknown class fails before any send; must not leave a premature AI send row.
     await POST(post('/api/generateClassPlanAi', { class_id: 'CLS_000404', month: '2026-09' }));
     assert.ok(!(await rowsOf(b.wid)).some((r) => r.action === 'ai.send.class_plan'));
+  });
+
+  it('an AI class-plan send is recorded once the data went out, even when the reply was no use', async () => {
+    const { POST } = await import('../app/api/generateClassPlanAi/route.js');
+    signIn(b);
+    const cls = await withService(b.wid, (api) => api.createClass({
+      class_name: '계획반', grade: '중2', status: '운영', weekday: '월/수', start_time: '18:00', end_time: '20:00',
+      curriculum: [{ title: '삼각형', sessions: 4 }]
+    }));
+    // Next month: every class day of it can still be planned, whatever day the test runs on.
+    const now = new Date(Date.now() + 9 * 3600e3);
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+    const sends = async () => (await rowsOf(b.wid)).filter((r) => r.action === 'ai.send.class_plan' && r.target === cls.class_id).length;
+    const realFetch = global.fetch;
+    process.env.AI_API_KEY = 'test-key';
+    try {
+      // The AI answers with an error: the split is drafted instead, but the class data did go out.
+      let calls = 0;
+      global.fetch = async () => { calls += 1; return { ok: false, status: 401, json: async () => ({}) }; };
+      const res = await (await POST(post('/api/generateClassPlanAi', { class_id: cls.class_id, month }))).json();
+      assert.equal(res.ok, true, res.error);
+      assert.equal(res.data.draft.mode, 'split');
+      assert.ok(calls >= 1);
+      assert.equal(await sends(), 1);
+    } finally {
+      global.fetch = realFetch;
+      delete process.env.AI_API_KEY;
+    }
   });
 
   it('hashIp skips hashing when AUTH_SECRET is unset', () => {

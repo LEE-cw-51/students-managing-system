@@ -48,7 +48,7 @@ function routeFiles(dir = path.join(root, 'app'), out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) routeFiles(full, out);
-    else if (entry.name === 'route.js') out.push(full);
+    else if (/^route\.(js|jsx|mjs|cjs|ts|tsx)$/.test(entry.name)) out.push(full);
   }
   return out.sort();
 }
@@ -138,6 +138,7 @@ describe('routes and login', () => {
     assert.deepEqual(withAction, [path.join('app', 'oauth', 'authorize', 'page.js')]);
     // A server action is reachable by POST without rendering the page, so the page's own check does not cover it.
     const src = fs.readFileSync(path.join(root, withAction[0]), 'utf8');
+    assert.equal(src.split(/['"]use server['"]/).length - 1, 1, 'a second server action needs its own check here');
     const action = src.slice(src.indexOf("'use server'"), src.indexOf('function Shell'));
     assert.match(action, /const session = await getSession\(\);\s+if \(!session\) redirect\(/);
     assert.ok(action.indexOf('getSession()') < action.indexOf('issueAuthorizationCode('), 'login is checked before a code is issued');

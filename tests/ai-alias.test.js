@@ -135,6 +135,31 @@ describe('alias book', () => {
   });
 });
 
+describe('one school, however it is spelled', () => {
+  const book = createAliasBook([
+    { student_id: 'STU-1', name: '김민수', school: '한빛중학교' },
+    { student_id: 'STU-2', name: '이서연', school: '한빛중' },
+    { student_id: 'STU-3', name: '박지호', school: '새솔 고등학교' }
+  ]);
+
+  it('gives the spellings of one school one alias, and reads it back as the shortest spelling the students have', () => {
+    assert.equal(book.alias('한빛중학교, 한빛중, 한빛 중학교, 한빛 중'), 'SCH1, SCH1, SCH1, SCH1');
+    assert.equal(book.alias('새솔 고등학교와 새솔고등학교, 새솔고등'), 'SCH2와 SCH2, SCH2');
+    assert.equal(book.dealias('SCH1 시험, SCH2 시험'), '한빛중 시험, 새솔 고등학교 시험');
+  });
+
+  it('takes the short form for the school only as a word of its own', () => {
+    assert.equal(book.alias('새솔고등에서 온 학생, 새솔고등은 멀다, 새솔고등 2학년'), 'SCH2에서 온 학생, SCH2은 멀다, SCH2 2학년');
+    assert.equal(book.alias('새솔고등어 조림, 한빛 중간고사, 새솔 고등어'), '새솔고등어 조림, 한빛 중간고사, 새솔 고등어');
+    assert.equal(book.alias('옛새솔고등'), '옛새솔고등');
+  });
+
+  it('dealiasSchools leaves student aliases alone', () => {
+    assert.equal(book.dealiasSchools('S1은 SCH1, S10 구하기'), 'S1은 한빛중, S10 구하기');
+    assert.equal(book.dealias('S1은 SCH1'), '김민수은 한빛중');
+  });
+});
+
 describe('AI assistant payload without real names', () => {
   it('sends aliases only: no names, schools or counseling text reach the model', async () => {
     const { park, run } = setup();
