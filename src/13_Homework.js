@@ -53,15 +53,23 @@ LMS.createHomework = function (ctx) {
     });
   }
 
+  /**
+   * LMS.toStr(value) === want, for an already trimmed `want`. A string as long as `want` is compared
+   * as it is (trimming could only make it shorter), which is every row in the scans below.
+   */
+  function is_(value, want) {
+    return typeof value === 'string' && value.length === want.length ? value === want : LMS.toStr(value) === want;
+  }
+
   function homeworkReplaceOn_(date, classId, studentId) {
+    var d = LMS.toStr(date);
+    var c = LMS.toStr(classId);
+    var s = LMS.toStr(studentId);
     var lessons = table('Lessons');
+    // Called per student and day by the homework dashboards, over every lesson row.
     for (var i = 0; i < lessons.length; i++) {
       var row = lessons[i];
-      if (LMS.toStr(row.lesson_date) === LMS.toStr(date) &&
-          LMS.toStr(row.class_id) === LMS.toStr(classId) &&
-          LMS.toStr(row.student_id) === LMS.toStr(studentId)) {
-        return row.homework_replace_class;
-      }
+      if (is_(row.lesson_date, d) && is_(row.class_id, c) && is_(row.student_id, s)) return row.homework_replace_class;
     }
     return '';
   }

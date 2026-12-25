@@ -14,7 +14,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
  * lessons ports from createLessons (getLessons, getClassSession, getClassSessionNotice,
  * saveClassSession, saveLessonsBatch), homework ports from createHomework
  * (getSessionHomework, applyClassDayHomework, homeworkReplaceOn_, enrichHomeworkItem_,
- * priorLessonDate_), studentBadges(student), getClassPlan, setDailyPlanDone(classId, date, status).
+ * priorLessonDate_), studentBadgesOf(students), getClassPlan, setDailyPlanDone(classId, date, status).
  * Callers run commands inside the service transaction.
  */
 LMS.createClassDayRecording = function (ctx) {
@@ -129,6 +129,7 @@ LMS.createClassDayRecording = function (ctx) {
         if (LMS.toStr(l.attendance) === '결석') absentOnAssigned[LMS.toStr(l.student_id)] = true;
       });
     }
+    var badgesByStudent = ctx.studentBadgesOf ? ctx.studentBadgesOf(students) : {};
     var todayPersonalByStudent = {};
     var todayReplaceByStudent = {};
     students.forEach(function (s) {
@@ -187,7 +188,7 @@ LMS.createClassDayRecording = function (ctx) {
       students: students.map(function (s) {
         return Object.assign({}, s, {
           lesson: byStudent[s.student_id] || null,
-          badges: ctx.studentBadges ? ctx.studentBadges(s) : [],
+          badges: badgesByStudent[LMS.toStr(s.student_id)] || [],
           own_books: ownBooks_(s, classId, date, byStudent[s.student_id]),
           // Books the student's own homework may use besides the class's: their 개별 교재 that day,
           // and any their stored items of the day already have.
