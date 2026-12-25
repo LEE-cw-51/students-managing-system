@@ -469,6 +469,47 @@ function ResultTag({ result }) {
   return <span className={'tag ' + (result.ok ? 'ok' : 'danger')}>{result.ok ? '확인됨' : '불일치'}</span>;
 }
 
+/**
+ * What the line of one proposed change leaves out (call.details from the server): a short text as it
+ * is, a long one behind 전체 보기 with both sides whole. onSeen: the teacher opened the long ones.
+ */
+function CallDetails({ details, defaultOpen, onSeen }) {
+  const list = Array.isArray(details) ? details : [];
+  if (!list.length) return null;
+  const short = list.filter((d) => !d.long);
+  const long = list.filter((d) => d.long);
+  return (
+    <div className="agent-proposal-details">
+      {short.map((d, i) => (
+        <p key={i} className="agent-proposal-detail">
+          <span>{d.label}</span>{d.before ? `${d.before} → ${d.after || '(비움)'}` : d.after}
+        </p>
+      ))}
+      {long.length ? (
+        <details open={defaultOpen} onToggle={(e) => { if (e.currentTarget.open && onSeen) onSeen(); }}>
+          <summary>전체 보기 <small>긴 글 {long.length}곳</small></summary>
+          {long.map((d, i) => (
+            <div key={i} className="agent-proposal-full">
+              <strong>{d.label}</strong>
+              {d.before ? <><small>{d.after ? '바뀌기 전' : '지워지는 내용'}</small><pre>{d.before}</pre></> : null}
+              {d.after ? <><small>{d.before ? '바뀐 뒤' : '저장할 내용'}</small><pre>{d.after}</pre></> : null}
+            </div>
+          ))}
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+const hasLongDetail = (call) => Array.isArray(call && call.details) && call.details.some((d) => d.long);
+/** Changes when what a call's card shows changes, so "opened and read" is asked again. */
+const detailKey = (id, i, call) => {
+  const shown = [call.text].concat((call.details || []).map((d) => `${d.label}\u0001${d.before}\u0001${d.after}`)).join('\u0002');
+  let hash = 5381;
+  for (let k = 0; k < shown.length; k++) hash = ((hash << 5) + hash + shown.charCodeAt(k)) | 0;
+  return `${id}|${i}|${shown.length}|${hash}`;
+};
+
 function ProposalCard({ proposal, onChange }) {
   const toast = useToast();
   const [busy, setBusy] = useState('');
@@ -484,7 +525,7 @@ function ProposalCard({ proposal, onChange }) {
     setBusy(kind);
     try {
       const body = kind === 'apply'
-        ? { proposal_id: p.proposal_id, selected, overrides: buildOverrides(p.calls, drafts, selected) }
+        ? { proposal_id: p.proposal_id, selected, overrides: buildOverrides(p.calls, drafts, selected), seen: p.card }
         : { proposal_id: p.proposal_id };
       const next = await postJson(`/api/agent/${kind}`, body);
       onChange(next);
@@ -535,6 +576,7 @@ function ProposalCard({ proposal, onChange }) {
                 </>
               )}
               <ResultTag result={results[i]} />
+              <CallDetails details={c.details} defaultOpen={pending} />
               {pending && fields.length ? (
                 <div className="agent-proposal-edits" onClick={(e) => e.stopPropagation()}>
                   {fields.map((key) => (
@@ -575,11 +617,20 @@ function ProposalCard({ proposal, onChange }) {
 const POLL_MS = 8000;
 const shortTime = (v) => String(v || '').replace('T', ' ').slice(0, 16);
 
-/** Pending proposals from every conversation (chat and Claude connector), approved or rejected in bulk. */
-function Inbox({ items, selected, busy, onToggle, onToggleAll, onRun, onOpen, onDismiss }) {
-  const selectable = items.filter((it) => it.pending).map((it) => it.proposal_id);
+/**
+ * Pending proposals from every conversation (chat and Claude connector), approved or rejected in bulk.
+ * A proposal with a long text (review) is left out of 전체 선택 and of approving in bulk: the teacher
+ * opens 전체 보기 on its card and approves it there. It can still be ticked to reject.
+ */
+function Inbox({ items, selected, busy, onToggle, onToggleAll, onRun, onRunOne, onOpen, onDismiss }) {
+  const [seen, setSeen] = useState({});
+  const list = items || [];
+  const review = new Set(list.filter((it) => it.pending && it.review).map((it) => it.proposal_id));
+  const selectable = list.filter((it) => it.pending && !it.review).map((it) => it.proposal_id);
   const count = selected.length;
+  const applyCount = selected.filter((id) => !review.has(id)).length;
   const all = selectable.length > 0 && selectable.every((id) => selected.includes(id));
+  const readAll = (it) => (it.calls || []).every((c, i) => !hasLongDetail(c) || seen[detailKey(it.proposal_id, i, c)]);
   return (
     <div className="agent-inbox">
       <div className="agent-inbox-bar">
@@ -588,14 +639,14 @@ function Inbox({ items, selected, busy, onToggle, onToggleAll, onRun, onOpen, on
             type="checkbox"
             checked={all}
             ref={(el) => { if (el) el.indeterminate = count > 0 && !all; }}
-            onChange={() => onToggleAll(all ? [] : selectable)}
+            onChange={() => onToggleAll(all ? selected.filter((id) => review.has(id)) : [...new Set([...selected, ...selectable])])}
             disabled={Boolean(busy) || !selectable.length}
           />
           <span>전체 선택</span>
         </label>
         <div className="agent-proposal-actions">
-          <button type="button" className="btn ok sm" disabled={Boolean(busy) || !count} onClick={() => onRun('apply')}>
-            {busy === 'apply' ? '반영 중…' : `선택한 ${count}건 반영`}
+          <button type="button" className="btn ok sm" disabled={Boolean(busy) || !applyCount} onClick={() => onRun('apply')}>
+            {busy === 'apply' ? '반영 중…' : `선택한 ${applyCount}건 반영`}
           </button>
           <button type="button" className="btn secondary sm" disabled={Boolean(busy) || !count} onClick={() => onRun('reject')}>
             {busy === 'reject' ? '거절 중…' : `선택한 ${count}건 거절`}
@@ -624,9 +675,22 @@ function Inbox({ items, selected, busy, onToggle, onToggleAll, onRun, onOpen, on
                 <li key={i}>
                   <span className="agent-proposal-label">{c.label}</span>
                   <span>{c.text}</span>
+                  <CallDetails
+                    key={detailKey(it.proposal_id, i, c)}
+                    details={c.details}
+                    onSeen={() => setSeen((map) => ({ ...map, [detailKey(it.proposal_id, i, c)]: true }))}
+                  />
                 </li>
               ))}
             </ul>
+            {it.pending && it.review ? (
+              <div className="agent-inbox-review">
+                <span>{readAll(it) ? '내용을 확인했으면 이 제안만 반영할 수 있습니다.' : '긴 글이 있어 한꺼번에 반영에서 빠집니다. 전체 보기를 펼쳐 확인해 주세요.'}</span>
+                <button type="button" className="btn ok sm" disabled={Boolean(busy) || !readAll(it)} onClick={() => onRunOne(it.proposal_id)}>
+                  이 제안 반영
+                </button>
+              </div>
+            ) : null}
             {it.error ? (
               <p className="agent-proposal-error" role="alert">
                 {it.kind === 'reject' ? '거절하지 못했습니다' : '반영하지 못했습니다(변경 없음)'}: {it.error}
@@ -746,7 +810,12 @@ export default function AgentPanel({ open, onClose, aiEnabled, today, classes, s
   const inboxItems = useMemo(() => {
     if (pending === null) return null;
     const live = new Set(pending.map((p) => p.proposal_id));
-    const rows = pending.map((p) => ({ ...p, ...(failed[p.proposal_id] || {}), pending: true }));
+    // A proposal still waiting keeps the server's card (it may have been brought up to date) and
+    // only takes the reason of the last attempt.
+    const rows = pending.map((p) => {
+      const f = failed[p.proposal_id];
+      return f ? { ...p, error: f.error, kind: f.kind, pending: true } : { ...p, pending: true };
+    });
     const gone = Object.values(failed).filter((f) => !live.has(f.proposal_id)).map((f) => ({ ...f, pending: false }));
     return [...rows, ...gone].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   }, [pending, failed]);
@@ -969,6 +1038,8 @@ export default function AgentPanel({ open, onClose, aiEnabled, today, classes, s
 
   const onCardChange = (next) => {
     updateProposal(next);
+    // Settled on its card: an earlier failed attempt in the inbox says nothing about it any more.
+    if (next && next.status !== 'pending') dismissFailed(next.proposal_id);
     refreshPending();
   };
 
@@ -985,20 +1056,50 @@ export default function AgentPanel({ open, onClose, aiEnabled, today, classes, s
     return rest;
   });
 
+  /** Approve one proposal from its own card in the inbox (one with a long text is only approved so). */
+  const runOne = async (id) => {
+    if (inboxBusy) return;
+    const item = (pending || []).find((p) => p.proposal_id === id);
+    batchRef.current = true;
+    setInboxBusy('apply');
+    try {
+      const next = await postJson('/api/agent/apply', { proposal_id: id, seen: item ? item.card : undefined });
+      setPending((list) => (list || []).filter((p) => p.proposal_id !== id));
+      setInboxSel((sel) => sel.filter((x) => x !== id));
+      dismissFailed(id);
+      setMessages((list) => list.map((m) => (m.proposal && m.proposal.proposal_id === id ? { ...m, proposal: next } : m)));
+      const verified = next.verification_status === 'verified';
+      toast(verified ? '반영하고 확인했습니다.' : '반영했지만 확인 결과가 다릅니다. 내용을 확인해 주세요.', verified ? 'ok' : 'error');
+      notifyDataChanged();
+    } catch (e) {
+      toast(e.message, 'error');
+      setFailed((map) => ({ ...map, [id]: { ...(item || { proposal_id: id }), error: e.message, kind: 'apply' } }));
+      // The card in an open conversation may have been brought up to date or marked failed.
+      if (!busy && conversationId) api('getAgentConversation', conversationId).then((data) => setMessages(data.messages)).catch(() => {});
+    } finally {
+      batchRef.current = false;
+      setInboxBusy('');
+      refreshPending();
+    }
+  };
+
   const runBatch = async (kind) => {
-    const live = new Set((pending || []).map((p) => p.proposal_id));
+    const live = new Set((pending || []).filter((p) => kind !== 'apply' || !p.review).map((p) => p.proposal_id));
     const ids = inboxSel.filter((id) => live.has(id));
     if (!ids.length || inboxBusy) return;
     batchRef.current = true;
     setInboxBusy(kind);
     try {
-      const { results } = await postJson(`/api/agent/${kind}`, { proposal_ids: ids });
       const byId = new Map((pending || []).map((p) => [p.proposal_id, p]));
+      // seen: the card of each proposal as this list shows it; one that changed meanwhile is held back.
+      const seen = Object.fromEntries(ids.map((id) => [id, byId.get(id).card]).filter(([, card]) => card));
+      const { results } = await postJson(`/api/agent/${kind}`, kind === 'apply' ? { proposal_ids: ids, seen } : { proposal_ids: ids });
       const ok = results.filter((r) => !r.error);
       const bad = results.filter((r) => r.error);
       const okIds = new Set(ok.map((r) => r.proposal_id));
       setPending((list) => (list || []).filter((p) => !okIds.has(p.proposal_id)));
-      setInboxSel([]);
+      const sent = new Set(ids);
+      setInboxSel((sel) => sel.filter((id) => !sent.has(id)));
       setFailed((map) => {
         const next = { ...map };
         for (const id of okIds) delete next[id];
@@ -1093,6 +1194,7 @@ export default function AgentPanel({ open, onClose, aiEnabled, today, classes, s
             onToggle={toggleInbox}
             onToggleAll={setInboxSel}
             onRun={runBatch}
+            onRunOne={runOne}
             onOpen={loadConversation}
             onDismiss={dismissFailed}
           />

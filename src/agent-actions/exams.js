@@ -99,6 +99,14 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
       (p.existing ? schoolExamDates(p.existing) + ' → ' : '') + schoolExamDates(p.input);
   }
 
+  /** The texts of a school exam the line does not give (it has the dates only), both sides. */
+  function schoolExamDetails(p, who) {
+    var was = p.existing || {};
+    return [['title', '시험 이름'], ['scope', '시험 범위'], ['memo', '메모']].map(function (f) {
+      return { label: (who ? who + ' · ' : '') + f[1], before: LMS.toStr(was[f[0]]), after: LMS.toStr(p.input[f[0]]), hidden: true };
+    });
+  }
+
   function schoolExamStored(svc, ran, args) {
     var row = ran && ran.school_exam_id ? LMS.findById(svc.table('SchoolExams'), 'school_exam_id', ran.school_exam_id) : null;
     return Boolean(row) && LMS.toStr(row.exam_date) === LMS.toStr(args.exam_date) && LMS.toStr(row.school) === LMS.toStr(args.school);
@@ -153,6 +161,9 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
         var shrinks = input.start_date > LMS.toStr(period.start_date) || input.end_date < LMS.toStr(period.end_date);
         return {
           args: input,
+          details: PERIOD_FIELDS.filter(function (k) { return LMS.toStr(period[k]) !== LMS.toStr(input[k]); }).map(function (k) {
+            return { label: PERIOD_LABELS[k], before: LMS.toStr(period[k]), after: LMS.toStr(input[k]) };
+          }),
           target: { date: input.start_date },
           before: LMS.toStr(period.title) + ' ' + LMS.toStr(period.start_date) + '~' + LMS.toStr(period.end_date),
           after: input.title + ' ' + input.start_date + '~' + input.end_date,
@@ -224,7 +235,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { date: LMS.toStr(period.start_date) },
           before: LMS.toStr(period.title),
           after: '',
-          text: '시험 기간 「' + LMS.toStr(period.title) + '」(' + LMS.toStr(period.start_date) + '~' + LMS.toStr(period.end_date) + ') 삭제' + (parts.length ? ': ' + parts.join(', ') : '')
+          text: '시험 기간 「' + LMS.toStr(period.title) + '」(' + LMS.toStr(period.start_date) + '~' + LMS.toStr(period.end_date) + ') 삭제' + (parts.length ? ': ' + parts.join(', ') : ''),
+          details: [{ label: '지워지는 메모', before: LMS.toStr(period.memo), after: '', hidden: true }]
         };
       },
       run: function (svc, args) {
@@ -295,7 +307,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { date: out.exam_date },
           before: p.existing ? schoolExamDates(p.existing) : '',
           after: schoolExamDates(out),
-          text: '학교 시험 일정 ' + schoolExamLine(p)
+          text: '학교 시험 일정 ' + schoolExamLine(p),
+          details: schoolExamDetails(p, '')
         };
       },
       run: function (svc, args) {
@@ -345,7 +358,8 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           before: updates ? updates + '건 기존 일정' : '',
           after: out.length + '건',
           text: '학교 시험 일정 ' + out.length + '건 저장 (추가 ' + (out.length - updates) + '건, 수정 ' + updates + '건)\n' +
-            prepared.map(function (p) { return '- ' + schoolExamLine(p); }).join('\n')
+            prepared.map(function (p) { return '- ' + schoolExamLine(p); }).join('\n'),
+          details: prepared.reduce(function (all, p) { return all.concat(schoolExamDetails(p, schoolExamName(p.input))); }, [])
         };
       },
       run: function (svc, args) {
@@ -372,7 +386,11 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { date: LMS.toStr(row.exam_date) },
           before: schoolExamDates(row),
           after: '',
-          text: '학교 시험 일정 삭제: ' + schoolExamName(row) + ' ' + schoolExamDates(row) + (row.scope ? ' (범위 「' + LMS.toStr(row.scope).slice(0, 40) + '」도 함께 삭제)' : '')
+          text: '학교 시험 일정 삭제: ' + schoolExamName(row) + ' ' + schoolExamDates(row) + (row.scope ? ' (범위 「' + LMS.toStr(row.scope).slice(0, 40) + '」도 함께 삭제)' : ''),
+          details: [
+            { label: '지워지는 시험 범위', before: LMS.toStr(row.scope), after: '' },
+            { label: '지워지는 메모', before: LMS.toStr(row.memo), after: '', hidden: true }
+          ]
         };
       },
       run: function (svc, args) {

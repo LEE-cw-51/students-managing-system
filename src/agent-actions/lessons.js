@@ -53,6 +53,8 @@ var BOOK_PROGRESS_PARAM = {
 var LES_STUDENT_FIELDS_ = Object.keys(LESSON_PARAMS);
 // Class values: an edit on one student row becomes the class record of that day.
 var LES_CLASS_FIELDS_ = ['progress', 'homework'];
+// Free texts of a student row: what a batch save writes over, both sides go on the card.
+var LES_TEXT_FIELDS_ = LES_STUDENT_FIELDS_.filter(function (k) { return LESSON_PARAMS[k].type === 'string' && !LESSON_PARAMS[k].enum; });
 var LES_LABELS_ = {
   attendance: '출결', test_status: '테스트', test_score: '점수', test_max_score: '만점', test_difficulty: '난이도',
   assignment_completion: '과제', concentration: '집중도', special_note: '특이사항', student_notice: '학생 전달사항',
@@ -293,9 +295,11 @@ var actions = {
       var v = lesValidate_(svc, Object.assign({}, row, changes), row);
       var out = { lesson_id: row.lesson_id };
       var diff = [];
+      var details = [];
       Object.keys(changes).forEach(function (k) {
         if (lesSame_(row[k], v[k])) return;
         out[k] = v[k];
+        details.push({ label: LES_LABELS_[k], before: lesStr_(row[k]), after: lesStr_(v[k]) });
         diff.push(LES_LABELS_[k] + ' ' + (lesShort_(row[k]) || '없음') + ' → ' + (lesShort_(v[k]) || '없음'));
       });
       if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
@@ -308,7 +312,8 @@ var actions = {
         before: diff.join(', '),
         after: '',
         text: name + ' · ' + row.lesson_date + ' ' + cname + ' 수업 기록 수정: ' + diff.join(', ') +
-          (classWide ? ' (진도·숙제는 반 기록이라 그날 반 학생 모두에게 반영)' : '')
+          (classWide ? ' (진도·숙제는 반 기록이라 그날 반 학생 모두에게 반영)' : ''),
+        details: details
       };
     },
     run: function (svc, args) {
@@ -419,6 +424,7 @@ var actions = {
       var fresh = [];
       var overwrite = [];
       var absent = [];
+      var details = [];
       var items = list.map(function (it) {
         var student = lesStudent_(svc, it && it.student_id);
         if (seen[student.student_id]) throw new Error(student.name + ' 학생이 두 번 들어 있습니다.');
@@ -428,10 +434,20 @@ var actions = {
         var v = lesValidate_(svc, Object.assign({ class_id: cls.class_id, lesson_date: date }, item), prev);
         (prev ? overwrite : fresh).push(student.name);
         if (v.attendance === '결석') absent.push(student.name);
+        // The line names the students only. Listed: every text that is written, and for a record
+        // that is written over, every stored value that is replaced or emptied.
+        LES_STUDENT_FIELDS_.forEach(function (k) {
+          var was = prev ? lesStr_(prev[k]) : '';
+          if (LES_TEXT_FIELDS_.indexOf(k) === -1 && !was) return;
+          details.push({ label: student.name + ' · ' + (LES_LABELS_[k] || k), before: was, after: lesStr_(v[k]), hidden: true });
+        });
         return item;
       });
       var out = { class_id: cls.class_id, lesson_date: date, items: items };
-      if (args.class_notice !== undefined && args.class_notice !== null) out.class_notice = lesStr_(args.class_notice);
+      if (args.class_notice !== undefined && args.class_notice !== null) {
+        out.class_notice = lesStr_(args.class_notice);
+        details.push({ label: '반 공지', before: lesStr_(svc.api.getClassSessionNotice(date, cls.class_id)), after: out.class_notice, hidden: true });
+      }
       var parts = [];
       if (fresh.length) parts.push('새로 ' + fresh.length + '명(' + lesNames_(fresh) + ')');
       if (overwrite.length) parts.push('덮어쓰기 ' + overwrite.length + '명(' + lesNames_(overwrite) + ', 넣지 않은 항목은 비워짐)');
@@ -442,7 +458,8 @@ var actions = {
         after: items.length + '명',
         text: cls.class_name + ' ' + date + ' 수업 기록 ' + items.length + '명 저장: ' + parts.join(', ') +
           (absent.length ? ' · 결석 ' + absent.length + '명(' + lesNames_(absent) + ')' : '') +
-          (out.class_notice !== undefined ? ' · 반 공지 「' + lesShort_(out.class_notice) + '」' : '')
+          (out.class_notice !== undefined ? ' · 반 공지 「' + lesShort_(out.class_notice) + '」' : ''),
+        details: details
       };
     },
     run: function (svc, args) {
@@ -481,6 +498,7 @@ var actions = {
       var input = LMS.validateClassSessionInput(Object.assign({ lesson_date: date, class_id: cls.class_id }, fields));
       var before = svc.api.getClassSession(date, cls.class_id);
       var diff = [];
+      var details = [];
       var out = { lesson_date: date, class_id: cls.class_id };
       if (args.book_progress !== undefined && args.book_progress !== null) {
         if (input.progress !== undefined) throw new Error('progress와 book_progress는 한 번에 하나만 넣어 주세요.');
@@ -493,12 +511,14 @@ var actions = {
         if (lesBookKey_(books) !== lesBookKey_(before.book_progress)) {
           out.book_progress = sent;
           diff.push('진도 ' + (before.progress || '없음') + ' → ' + (resolved.progress || '없음'));
+          details.push({ label: '진도', before: lesStr_(before.progress), after: lesStr_(resolved.progress) });
         }
       }
       LMS.CLASS_SESSION_FIELDS.forEach(function (k) {
         if (input[k] === undefined || lesSame_(before[k], input[k])) return;
         out[k] = input[k];
         diff.push(LES_LABELS_[k] + ' ' + (lesShort_(before[k]) || '없음') + ' → ' + (lesShort_(input[k]) || '없음'));
+        details.push({ label: LES_LABELS_[k], before: lesStr_(before[k]), after: lesStr_(input[k]) });
       });
       if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
       var lessons = svc.table('Lessons').filter(function (r) {
@@ -509,7 +529,8 @@ var actions = {
         target: { class_id: cls.class_id, class_name: lesStr_(cls.class_name), date: date },
         before: diff.join(', '),
         after: '',
-        text: cls.class_name + ' ' + date + ' 반 수업 기록: ' + diff.join(', ') + (lessons ? ' · 그날 학생 기록 ' + lessons + '건에 반영' : '')
+        text: cls.class_name + ' ' + date + ' 반 수업 기록: ' + diff.join(', ') + (lessons ? ' · 그날 학생 기록 ' + lessons + '건에 반영' : ''),
+        details: details
       };
     },
     run: function (svc, args) {
@@ -546,7 +567,8 @@ var actions = {
         target: { class_id: cls.class_id, class_name: lesStr_(cls.class_name), date: date },
         before: before,
         after: text,
-        text: cls.class_name + ' ' + date + ' 반 공지' + (text ? ': 「' + (lesShort_(before) || '없음') + '」 → 「' + lesShort_(text) + '」' : ' 삭제: 「' + lesShort_(before) + '」')
+        text: cls.class_name + ' ' + date + ' 반 공지' + (text ? ': 「' + (lesShort_(before) || '없음') + '」 → 「' + lesShort_(text) + '」' : ' 삭제: 「' + lesShort_(before) + '」'),
+        details: [{ label: '반 공지', before: before, after: text }]
       };
     },
     run: function (svc, args) {

@@ -74,7 +74,7 @@ describe('browser API allowlist', () => {
     ['saveAiPlanDraft', 'getClassPlanContext', 'createSplitDraft', 'setDailyPlanDone', 'ensureSchema',
       'saveLesson', 'closeClass', 'saveAgentTurn', 'applyAgentProposal', 'markAgentProposalFailed',
       'getAgentProposalOrder', 'rejectAgentProposals', 'rejectAgentProposal',
-      'previewAgentAction', 'reserveAgentTurn', 'releaseAgentTurn', 'consumeOAuthJti', 'saveOAuthGrant', 'hasOAuthGrant', 'getAgentHistory', 'getAgentContext', 'toString', 'constructor', 'hasOwnProperty', '__proto__', 'nope'].forEach((n) => {
+      'previewAgentAction', 'runAgentActionOnScratch', 'reserveAgentTurn', 'releaseAgentTurn', 'consumeOAuthJti', 'saveOAuthGrant', 'hasOAuthGrant', 'getAgentHistory', 'getAgentContext', 'toString', 'constructor', 'hasOwnProperty', '__proto__', 'nope'].forEach((n) => {
       assert.equal(isPublicApi(api, n), false, n);
     });
   });
