@@ -547,6 +547,8 @@ button.hw-cell:focus-visible { outline: none; box-shadow: var(--focus); }
 
 .rec-header .sub { flex-basis: 100%; }
 .rec-back { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.rec-stale { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.rec-stale span { flex: 1 1 280px; }
 .rec-date-nav { align-items: center; flex-wrap: nowrap; }
 .app .rec-date-nav input { width: auto; min-height: 34px; padding-block: 4px; }
 .recorder { padding-bottom: 72px; }

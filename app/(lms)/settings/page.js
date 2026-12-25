@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import LMS from '../../../src/00_Core.js';
 import PageHeader from '@/components/ui/PageHeader';
 import Field from '@/components/ui/Field';
@@ -9,6 +8,7 @@ import Modal from '@/components/ui/Modal';
 import { Async } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
+import { useUnsavedGuard } from '@/components/ui/useUnsavedGuard';
 import { useBoot } from '@/components/shell/AppShell';
 import TwoFactorCard from '@/components/domain/account/TwoFactorCard';
 import { api, useApi } from '@/lib/client-api';
@@ -33,42 +33,6 @@ const PLACEHOLDERS = { ...LMS.DEFAULT_SETTINGS, academy_name: '학원' };
 const PREVIEW_NAME = '○○○';
 
 const value = (obj, key) => (obj && obj[key]) || '';
-
-function useUnsavedGuard(dirty) {
-  const router = useRouter();
-  const confirm = useConfirm();
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const onBeforeUnload = (e) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    const onClick = (e) => {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = e.target.closest && e.target.closest('a[href]');
-      const href = a ? a.getAttribute('href') || '' : '';
-      if (!a || a.target === '_blank' || a.hasAttribute('download') || !href || href.startsWith('#') || href.startsWith('tel:') || href.startsWith('mailto:')) return;
-      const url = new URL(a.href, window.location.href);
-      if (url.origin !== window.location.origin) return;
-      e.preventDefault();
-      e.stopPropagation();
-      confirm({
-        title: '저장하지 않은 설정',
-        message: '설정 저장을 누르지 않은 변경이 있습니다. 이 화면을 떠날까요?',
-        confirmLabel: '저장하지 않고 떠나기',
-        danger: true
-      }).then((ok) => {
-        if (ok) router.push(url.pathname + url.search + url.hash);
-      });
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    document.addEventListener('click', onClick, true);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      document.removeEventListener('click', onClick, true);
-    };
-  }, [dirty, confirm, router]);
-}
 
 function HelpRow({ text, label, children }) {
   const id = useId();
@@ -317,7 +281,10 @@ export default function SettingsPage() {
   const isChanged = (id) => changed.some((s) => s.id === id);
   const dirty = changed.length > 0;
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  useUnsavedGuard(dirty && !saving);
+  useUnsavedGuard(dirty && !saving, {
+    title: '저장하지 않은 설정',
+    message: '설정 저장을 누르지 않은 변경이 있습니다. 이 화면을 떠날까요?'
+  });
 
   const save = async () => {
     if (LMS.realNameAiOn(form.real_name_ai) && !LMS.realNameAiOn(saved.real_name_ai)) {
