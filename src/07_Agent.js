@@ -36,11 +36,65 @@ LMS.PHONE_OMITTED = '(전화번호 생략)';
 // ai_text existed and goes out with no detail.
 LMS.AGENT_AI_LINE_TOOLS = ['create_counseling', 'update_counseling', 'delete_counseling', 'update_task_status', 'update_student'];
 
-/** Text with Korean phone numbers (mobile, +82, area code with hyphens) replaced by LMS.PHONE_OMITTED. */
+// Full-width digits, the many dashes and special spaces read as their plain forms. One character for
+// one, so a place found in the plain text is the same place in the original.
+function plainForPhones_(text) {
+  return text
+    .replace(/[\uFF10-\uFF19]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+    .replace(/[\u2010-\u2015\u2212\uFF0D\u301C\uFF5E~]/g, '-')
+    .replace(/[\t\u00A0\u2000-\u200A\u202F\u3000]/g, ' ')
+    .replace(/\uFF08/g, '(').replace(/\uFF09/g, ')').replace(/\uFF0B/g, '+').replace(/\uFF0E/g, '.');
+}
+
+var PHONE_RES_ = (function () {
+  var sep = '[ ().\\-_]{0,3}';
+  var rest = sep + '\\d{3,4}' + sep + '\\d{4}(?!\\d)';
+  // A prefix may stand in brackets of its own: (010) 1234-5678.
+  function prefixed(prefix) { return '(?:\\((?:' + prefix + ')\\)|(?:' + prefix + '))' + rest; }
+  // Mobile, internet and safe numbers: long enough prefixes to be taken wherever they stand.
+  var mobile = '01[016789]|0(?:50\\d|30\\d|60|70|80)';
+  // Seoul 02 and the other area codes: not inside a date, a time or a decimal (2026-02-1234).
+  var area = '0(?:2|[3-6][1-5])';
+  var abroad = '\\+82' + sep + '0?' + sep + '(?:1[016789]|50\\d|70|80|2|[3-6][1-5])|(?<!\\d)82-?1[016789]';
+  return [
+    new RegExp('(?<!\\d|0\\.)' + prefixed(abroad), 'g'),
+    new RegExp('(?<!\\d|0\\.)' + prefixed(mobile), 'g'),
+    new RegExp('(?<!\\d[-.:/]?)' + prefixed(area), 'g'),
+    // Nationwide business numbers. 1600 and 1800 are left out: 1800-2000 is a time or an amount.
+    /(?<!\d[-.:/]?)1(?:5(?:22|44|66|77|88|99)|6(?:44|61|66|70|88)|8(?:11|33|55|77|99))-\d{4}(?![\d-])/g,
+    // The beginning of a number that a cut text ends with: "어머니 010-2222-33…".
+    new RegExp('(?<!\\d[-.:/]?|_)\\(?(?:\\+82|0[1-8])(?:' + sep + '\\d)+' + sep + '(?=…)', 'g')
+  ];
+})();
+
+/**
+ * Text with the phone numbers it can recognise replaced by LMS.PHONE_OMITTED: mobile, 070, 050x, 080,
+ * area codes, +82 and 15xx-xxxx, with any usual separator or none, and one cut off by "…". A number
+ * written without its prefix (1234-5678) cannot be told from a range and stays.
+ */
 LMS.maskPhones = function (value) {
-  return LMS.toStr(value)
-    .replace(/(?<![\d-])(?:\+82[-\s]?1[016789]|01[016789])[-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)/g, LMS.PHONE_OMITTED)
-    .replace(/(?<![\d-])0(?:2|[3-6]\d)[-)]\s?\d{3,4}-\d{4}(?!\d)/g, LMS.PHONE_OMITTED);
+  return PHONE_RES_.reduce(function (text, re) {
+    var plain = plainForPhones_(text);
+    var out = '';
+    var from = 0;
+    plain.replace(re, function (hit) {
+      var at = arguments[arguments.length - 2];
+      out += text.slice(from, at) + LMS.PHONE_OMITTED;
+      from = at + hit.length;
+      return hit;
+    });
+    return out + text.slice(from);
+  }, LMS.toStr(value));
+};
+
+/** True when a value (text, list or object) holds one of the texts the AI reads in place of withheld data. */
+LMS.hasOmittedText = function (value) {
+  if (typeof value === 'string') {
+    // Without the brackets: a model that writes the text back may drop them.
+    return [LMS.COUNSELING_OMITTED, LMS.AI_CHANGE_OMITTED, LMS.PHONE_OMITTED].some(function (t) { return value.indexOf(t.slice(1, -1)) >= 0; });
+  }
+  if (!value || typeof value !== 'object') return false;
+  return Object.keys(value).some(function (k) { return LMS.hasOmittedText(value[k]); });
 };
 
 /**
@@ -156,11 +210,11 @@ LMS.createAgent = function (ctx) {
     return hit ? { conversation_id: hit.conversation_id } : null;
   }
 
-  /** Server-only: the last messages of a conversation as model history ({ role, content }). */
   /**
+   * Server-only: the last messages of a conversation as model history ({ role, content }).
    * forAi: real names are off, so a turn the Claude connector put up is given as the lines the AI
    * may read (LMS.agentChangeForAi) and not as the stored message, which quotes the change in full
-   * for the teacher.
+   * for the teacher. A teacher's own message that happens to start like one is given as typed.
    */
   function getAgentHistory(conversationId, limit, forAi) {
     if (!conversationId) return [];
@@ -172,11 +226,14 @@ LMS.createAgent = function (ctx) {
     return all.slice(from).map(function (m, i) {
       var content = LMS.toStr(m.content);
       if (forAi && m.role !== 'assistant' && content.indexOf(LMS.MCP_MESSAGE_PREFIX) === 0) {
-        // The proposal hangs on the reply saved with this message.
+        // The proposal hangs on the reply saved with this message; a connector turn always has one.
         var reply = all[from + i + 1];
         var put = reply && reply.proposal_id ? LMS.findById(proposals, 'proposal_id', reply.proposal_id) : null;
-        var lines = put && Array.isArray(put.calls) ? put.calls.map(LMS.agentChangeForAi) : [LMS.AI_CHANGE_OMITTED];
-        content = LMS.MCP_MESSAGE_PREFIX + ' ' + lines.join('\n');
+        var typed = reply && (put ? proposalSource_(put, [conv]) !== LMS.AGENT_SOURCE_MCP : !reply.proposal_id);
+        if (!typed) {
+          var lines = put && Array.isArray(put.calls) ? put.calls.map(LMS.agentChangeForAi) : [LMS.AI_CHANGE_OMITTED];
+          content = LMS.MCP_MESSAGE_PREFIX + ' ' + lines.join('\n');
+        }
       }
       var p = m.proposal_id ? LMS.findById(proposals, 'proposal_id', m.proposal_id) : null;
       if (p) content += '\n[변경 제안 ' + p.proposal_id + ' 상태: ' + p.status + ']';
