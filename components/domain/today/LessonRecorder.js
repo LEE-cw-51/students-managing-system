@@ -8,12 +8,13 @@ import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { useUnsavedGuard } from '@/components/ui/useUnsavedGuard';
 import Badges from '@/components/domain/Badges';
-import ClassProgressField, { initialProgress, progressPayload, progressText } from './ClassProgressField';
-import { HomeworkGroup, HomeworkSection, PersonalHomework, homeworkLines, homeworkPayload } from './HomeworkFields';
+import ClassProgressField from './ClassProgressField';
+import { HomeworkGroup, HomeworkSection, PersonalHomework } from './HomeworkFields';
 import DailyReportsModal from './DailyReportsModal';
 import CancelDayDialog from '@/components/domain/class/CancelDayDialog';
 import { api, useApi } from '@/lib/client-api';
 import { formatDate, relativeDay, shortDate, timeSpan } from '@/lib/format';
+import { anyPriorReady, homeworkPayload, initialForm, ownTested, personalBooks, priorItemsForStudent, progressText, savePayload } from '@/lib/lesson-form';
 
 const CONC = ['A', 'B', 'C', 'D'];
 const ASSIGN = LMS.ASSIGNMENT;
@@ -81,79 +82,6 @@ function OwnBookProgress({ student, texts, onChange }) {
       </div>
     </div>
   );
-}
-
-function priorItemsForStudent(prior, studentId) {
-  if (!prior) return [];
-  const personal = (prior.personal_items_by_student && prior.personal_items_by_student[studentId]) || [];
-  const classItems = (prior.items || []).filter((it) => it.item_id);
-  const replace = !!(prior.replace_by_student && prior.replace_by_student[studentId]);
-  const list = replace ? personal : classItems.concat(personal);
-  return list.filter((it) => it.item_id);
-}
-
-function anyPriorReady(d) {
-  const prior = d.prior_homework;
-  if (!prior) return false;
-  return d.students.some((s) => priorItemsForStudent(prior, s.student_id).length > 0);
-}
-
-/** Build the editable form state from getTodayClassSession. */
-function initialForm(d) {
-  const ses = d.session || {};
-  const anyTest = d.students.some((s) => s.lesson && s.lesson.test_status === '실시');
-  const prior = d.prior_homework;
-  const priorReady = anyPriorReady(d);
-  const todayPersonal = (d.today_homework && d.today_homework.personal_items_by_student) || {};
-  const todayReplace = (d.today_homework && d.today_homework.replace_by_student) || {};
-  return {
-    session: {
-      ...initialProgress(d),
-      content: ses.content || '',
-      test_on: !!(ses.test_title || ses.test_max_score || ses.test_scope || anyTest),
-      test_title: ses.test_title || '',
-      test_max_score: ses.test_max_score === null || ses.test_max_score === undefined ? '' : String(ses.test_max_score),
-      test_difficulty: ses.test_difficulty || '',
-      test_scope: ses.test_scope || '',
-      class_notice: ses.class_notice || d.class_notice || '',
-      memo: ses.memo || ''
-    },
-    // Nothing graded for this student yet → start every item at A. Other students' grades stay put.
-    // A student who was 결석 the day it was given starts ungraded: they may not have the homework.
-    checks: priorReady ? Object.fromEntries(d.students.map((s) => {
-      const items = priorItemsForStudent(prior, s.student_id);
-      const stored = (prior.checks_by_student && prior.checks_by_student[s.student_id]) || {};
-      const any = items.some((it) => stored[it.item_id]);
-      const start = prior.absent_on_assigned && prior.absent_on_assigned[s.student_id] ? '' : 'A';
-      return [s.student_id, Object.fromEntries(items.map((it) => [it.item_id, any ? (stored[it.item_id] || '') : start]))];
-    })) : {},
-    homework: homeworkLines(d.today_homework && d.today_homework.items),
-    plan_done: d.daily_plan ? d.daily_plan.done_status || '' : '',
-    students: Object.fromEntries(d.students.map((s) => {
-      const l = s.lesson || {};
-      return [s.student_id, {
-        attendance: l.attendance || '출석',
-        test_score: l.test_status === '실시' && l.test_score !== '' && l.test_score !== null ? String(l.test_score) : '',
-        concentration: l.concentration && l.concentration !== 'ABSENT' ? l.concentration : '',
-        // With prior homework the grade follows the checks unless the teacher picks one.
-        assignment_manual: priorReady || LMS.isAbsentMark(l.assignment_completion) ? '' : (l.assignment_completion || ''),
-        special_note: l.special_note || '',
-        student_notice: l.student_notice || '',
-        homework_replace_class: !!(todayReplace[s.student_id] || l.homework_replace_class === 'Y'),
-        personal_homework: homeworkLines(todayPersonal[s.student_id]),
-        // One-text own progress; a student with 개별 교재 writes per book instead (own_books).
-        progress_own: l.progress_own === 'Y' && !LMS.bookProgressList(l.own_book_progress).length,
-        own_progress: l.progress_own === 'Y' && !LMS.bookProgressList(l.own_book_progress).length ? l.progress || '' : '',
-        own_books: Object.fromEntries((s.own_books || []).map((b) => [b.book_id,
-          (LMS.bookProgressList(l.own_book_progress).find((p) => p.book_id === b.book_id) || {}).text || ''])),
-        test_own: l.test_own === 'Y',
-        class_test_score: '',
-        own_test_title: l.test_own === 'Y' ? l.test_title || '' : '',
-        own_test_max: l.test_own === 'Y' && l.test_max_score !== null && l.test_max_score !== undefined ? String(l.test_max_score) : '',
-        own_test_difficulty: l.test_own === 'Y' ? l.test_difficulty || '' : ''
-      }];
-    }))
-  };
 }
 
 /** ↑↓ from a field in one student row lands on the same field in the next row. */
@@ -279,8 +207,6 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
     ...f,
     students: { ...f.students, [sid]: { ...f.students[sid], own_books: { ...f.students[sid].own_books, [bookId]: text } } }
   }));
-  /** Books a student's own homework may use: the class's, then their 개별 교재. */
-  const personalBooks = (st) => [...(data.homework_books || []), ...(st.own_homework_books || [])];
 
   const homework = form.homework;
   const setHomework = (list) => setForm((f) => ({ ...f, homework: list }));
@@ -332,7 +258,6 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
       setError('테스트 만점은 0보다 커야 합니다.');
       return focusClassMax();
     }
-    const ownTested = (v) => s.test_on && v.test_own && v.attendance !== '결석' && String(v.test_score).trim() !== '';
     // Saving an open other paper without a score would drop an earlier 실시 record on it.
     const noScore = students.find((st) => {
       const v = form.students[st.student_id];
@@ -344,7 +269,7 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
     }
     const noMax = students.find((st) => {
       const v = form.students[st.student_id];
-      return ownTested(v) && !String(v.own_test_max).trim();
+      return ownTested(s, v) && !String(v.own_test_max).trim();
     });
     if (noMax) {
       setError(`${noMax.name} 학생 시험지 만점을 입력해 주세요.`);
@@ -352,7 +277,7 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
     }
     const badMax = students.find((st) => {
       const v = form.students[st.student_id];
-      return ownTested(v) && !(toNumber(v.own_test_max) > 0);
+      return ownTested(s, v) && !(toNumber(v.own_test_max) > 0);
     });
     if (badMax) {
       setError(`${badMax.name} 학생 시험지 만점은 0보다 커야 합니다.`);
@@ -378,53 +303,7 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
     }
     setSaving(true);
     try {
-      // Thin adapter: form → saveTodaySession payload (no extra domain branches here).
-      await api('saveTodaySession', {
-        lesson_date: data.date,
-        class_id: cls.class_id,
-        session: {
-          ...progressPayload(s, progressBooks), content: s.content, class_notice: s.class_notice, memo: s.memo,
-          test_title: s.test_on ? s.test_title : '', test_max_score: s.test_on ? s.test_max_score : '', test_difficulty: s.test_on ? s.test_difficulty : '',
-          test_scope: s.test_on ? s.test_scope : ''
-        },
-        prior: hasPriorHomework ? {
-          assigned_date: prior.assigned_date,
-          checks: students.flatMap((st) => priorItemsForStudent(prior, st.student_id).map((it) => ({
-            item_id: it.item_id,
-            student_id: st.student_id,
-            status: (form.checks[st.student_id] || {})[it.item_id] || ''
-          })))
-        } : null,
-        homework_items: homeworkPayload(homework, homeworkBooks),
-        ...(data.daily_plan ? { plan_done_status: form.plan_done } : {}),
-        students: students.map((st) => {
-          const v = form.students[st.student_id];
-          const tested = s.test_on && v.attendance !== '결석' && String(v.test_score).trim() !== '';
-          const own = v.progress_own && v.own_progress.trim() !== '' && v.own_progress.trim() !== classProgress;
-          return {
-            ...(own ? { progress_own: 'Y', progress: v.own_progress.trim() } : { progress_own: '' }),
-            ...(ownTested(v) ? {
-              test_own: 'Y',
-              test_title: v.own_test_title.trim(),
-              test_max_score: v.own_test_max,
-              test_difficulty: v.own_test_difficulty
-            } : { test_own: '' }),
-            student_id: st.student_id,
-            attendance: v.attendance,
-            test_status: tested ? '실시' : '미실시',
-            test_score: tested ? v.test_score : '',
-            concentration: v.concentration,
-            assignment_completion: v.assignment_manual,
-            special_note: v.special_note,
-            student_notice: v.student_notice,
-            homework_replace_class: v.homework_replace_class ? 'Y' : '',
-            personal_homework: homeworkPayload(v.personal_homework, personalBooks(st)),
-            ...((st.own_books || []).length ? {
-              own_book_progress: st.own_books.map((b) => ({ book_id: b.book_id, text: (v.own_books[b.book_id] || '').trim() }))
-            } : {})
-          };
-        })
-      });
+      await api('saveTodaySession', savePayload(data, form));
       toast('수업 기록을 저장했습니다.');
       setSavedOnce(true);
       setBaseline(JSON.stringify(form));
@@ -635,7 +514,7 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
                       </button>
                     </div>
                     {(v.personal_homework || []).length ? (
-                      <PersonalHomework name={st.name} books={personalBooks(st)} lines={v.personal_homework} onChange={(list) => setPersonalHomework(st.student_id, list)} />
+                      <PersonalHomework name={st.name} books={personalBooks(data, st)} lines={v.personal_homework} onChange={(list) => setPersonalHomework(st.student_id, list)} />
                     ) : <span className="muted">반 공통 숙제만 냅니다.</span>}
                   </div> : null}
                 </div>

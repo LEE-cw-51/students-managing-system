@@ -32,7 +32,15 @@ TEST_DATABASE_URL=postgres://postgres:pg@localhost:54329/postgres npm run test:p
 # PowerShell: $env:TEST_DATABASE_URL="postgres://postgres:pg@localhost:54329/postgres"; npm run test:pg
 ```
 
-PR을 올리거나 `main`에 합치면 GitHub Actions(`.github/workflows/ci.yml`)가 `npm test`, 위의 Postgres 검사, `npm audit --omit=dev --audit-level=high`, `npm run build`를 차례로 돌립니다.
+브라우저 시나리오(로그인 → 수업 기록 저장 → 결석 처리 → 일일 보고서, `e2e/`)는 빌드한 앱을 띄워 돌립니다. `TEST_DATABASE_URL`이 가리키는 서버에 `lms_e2e` DB를 지웠다 새로 만들고, `.env.local`의 DB는 쓰지 않습니다. 앱이 SSL로만 접속하므로 SSL을 켠 Postgres가 필요합니다(켜는 방법은 `.github/workflows/ci.yml` 참고).
+
+```bash
+npx playwright install chromium   # 처음 한 번
+npm run build
+TEST_DATABASE_URL=postgres://postgres:pg@localhost:5432/postgres npm run test:e2e
+```
+
+PR을 올리거나 `main`에 합치면 GitHub Actions(`.github/workflows/ci.yml`)가 `npm test`, 위의 Postgres 검사, `npm audit --omit=dev --audit-level=high`, `npm run build`, 브라우저 시나리오를 차례로 돌립니다.
 
 데이터가 쌓였을 때 주요 화면이 얼마나 느려지는지는 `node scripts/bench-views.js`로 잽니다(가상 데이터, 서버 안 계산 시간만).
 

@@ -9,6 +9,7 @@
     "dev": "next dev --port 8787",
     "build": "next build",
     "start": "next start --port 8787",
+    "test:e2e": "playwright test",
     "seed": "node scripts/seed.js",
     "create-admin": "node scripts/create-admin.mjs"
   },
@@ -22,6 +23,7 @@
     "react-dom": "^19.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@types/node": "^26.5.1"
   }
 }
