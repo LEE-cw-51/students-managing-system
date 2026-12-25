@@ -1,5 +1,5 @@
 # Checks every pull request (and main after a merge): unit tests, the migration tests on a real
-# Postgres, a dependency audit, and the production build.
+# Postgres, a dependency audit, the production build, and one browser scenario on that build.
 name: CI
 
 on:
@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 15
 
     services:
-      # Throwaway server for tests/pg-migration.test.js, which makes and drops its own databases.
+      # Throwaway server for tests/pg-*.test.js and e2e/, which make and drop their own databases.
       postgres:
         image: postgres:17
         env:
@@ -56,3 +56,31 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      # The app only connects over SSL (lib/db.js); the postgres image starts without it.
+      - name: Turn on SSL in the test Postgres
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout "$RUNNER_TEMP/server.key" -out "$RUNNER_TEMP/server.crt"
+          for f in server.key server.crt; do
+            docker exec -i -u postgres "$PG" sh -c "umask 077; cat > \"\$PGDATA/$f\"" < "$RUNNER_TEMP/$f"
+          done
+          docker exec -u postgres "$PG" psql -v ON_ERROR_STOP=1 -c "alter system set ssl = on" -c "select pg_reload_conf()"
+        env:
+          PG: ${{ job.services.postgres.id }}
+
+      - name: Browser for the scenario
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Browser scenario
+        run: npm run test:e2e
+        env:
+          TEST_DATABASE_URL: postgres://postgres:pg@localhost:5432/postgres
+
+      - name: Keep the trace of a failed scenario
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7

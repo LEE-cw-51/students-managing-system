@@ -1,45 +1,7 @@
 'use client';
 
-import LMS from '../../../src/00_Core.js';
 import { shortDate } from '@/lib/format';
-
-/** The boxes as the list the server stores, in the order shown. Blank ones are left out. */
-function bookEntries(ses, books) {
-  return LMS.bookProgressList(books.map((b) => ({ book_id: b.book_id, name: b.name, text: ses.book_texts[b.book_id] })));
-}
-
-/**
- * Progress part of the form. One box per textbook when the class uses several that day; a record
- * already written as one text stays one text, so opening and saving it changes nothing.
- * @param {object} d getTodayClassSession result
- */
-export function initialProgress(d) {
-  const ses = d.session || {};
-  const books = d.progress_books || [];
-  const stored = ses.book_progress || [];
-  // No record yet → start from today's plan so the usual case is just a confirm.
-  const usePlan = !ses.progress && !d.recorded_count && !!d.daily_plan;
-  const planTitle = usePlan ? d.daily_plan.title || '' : '';
-  const planByBook = usePlan && books.some((b) => b.plan);
-  const byBook = stored.length > 0 || (books.length > 1 && !ses.progress && (planByBook || !planTitle));
-  const storedText = (id) => (stored.find((p) => p.book_id === id) || {}).text || '';
-  return {
-    by_book: byBook,
-    progress: byBook ? '' : ses.progress || planTitle,
-    book_texts: byBook ? Object.fromEntries(books.map((b) => [b.book_id, storedText(b.book_id) || (planByBook ? b.plan : '')])) : {}
-  };
-}
-
-/** The class progress as one line, the same text the server derives. */
-export function progressText(ses, books) {
-  return ses.by_book ? LMS.bookProgressText(bookEntries(ses, books)) : ses.progress;
-}
-
-/** What saveTodaySession takes: the per-textbook list, or one text. */
-export function progressPayload(ses, books) {
-  if (!ses.by_book) return { progress: ses.progress, book_progress: [] };
-  return { book_progress: bookEntries(ses, books).map((p) => ({ book_id: p.book_id, text: p.text })) };
-}
+import { progressText } from '@/lib/lesson-form';
 
 function LastHint({ date, text, canCopy, onCopy, label }) {
   return (

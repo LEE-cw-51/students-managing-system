@@ -2,19 +2,7 @@
 
 import LMS from '../../../src/00_Core.js';
 import { shortDate } from '@/lib/format';
-
-const NO_BOOK = { book_id: '', name: '교재 외' };
-
-/** Stored homework items as form lines. */
-export function homeworkLines(items) {
-  return (items || []).map((it) => ({ item_id: it.item_id || '', book_id: it.book_id || '', text: it.text || it.title || '' }));
-}
-
-/** Lines to save, without blank ones, in textbook order with 교재 외 last. */
-export function homeworkPayload(lines, books) {
-  return [...books, NO_BOOK].flatMap((b) => lines.filter((h) => h.book_id === b.book_id && h.text.trim())
-    .map((h) => ({ item_id: h.item_id, book_id: h.book_id, text: h.text.trim() })));
-}
+import { NO_BOOK } from '@/lib/lesson-form';
 
 /** "80~83쪽 (잘함 5/7명)" for a class item of the last lesson; counts only students already checked. */
 function lastLine(item, prior) {

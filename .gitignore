@@ -39,3 +39,7 @@ out/
 
 # Written by `next dev` (upgrade reminders for coding agents)
 /AGENTS.md
+
+# Playwright (npm run test:e2e)
+/test-results/
+/playwright-report/
