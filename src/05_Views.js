@@ -826,7 +826,7 @@ LMS.createViews = function (ctx) {
     }).map(function (s) {
       var rels = activeRels_(s.student_id, today);
       var upcoming = upcomingRels_(s.student_id, today);
-      var lessons = lessonsByStudent[s.student_id] || [];
+      var lessons = lessonsByStudent[LMS.toStr(s.student_id)] || [];
       var last = lessons.map(function (l) { return LMS.toStr(l.lesson_date); }).filter(function (d) { return d <= today; }).sort().pop() || '';
       var key = LMS.schoolGroupKey(s.school, s.grade);
       return {
