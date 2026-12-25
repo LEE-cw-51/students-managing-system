@@ -77,6 +77,10 @@ LMS.createService = function (store) {
   }
 
   function saveTable(name, rows) {
+    // The one way tables are written. Data saved by a newer release is read-only to this one: older
+    // code would write rows in the old shape (see ensureSchema).
+    var stored = LMS.schemaVersionOf(table('_Meta'));
+    if (stored > LMS.SCHEMA_VERSION) throw new Error(LMS.schemaAheadMessage(stored));
     store.writeTable(name, rows);
     memo[name] = rows || [];
   }
