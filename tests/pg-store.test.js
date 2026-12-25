@@ -110,6 +110,35 @@ describe('withService on Postgres', { skip: !BASE_URL && 'TEST_DATABASE_URL not 
     assert.deepEqual(names(await ordinary), ['첫째']);
   });
 
+  it('with the app\'s pool size, a read gets through while saves of the same instance are pending', async () => {
+    const { DB_POOL_MAX } = require('../lib/db.js');
+    const sql = await freshDb();
+    await store.withServiceOn(sql, WID, (api) => api.createStudent({ ...STUDENT, name: '첫째' }));
+    // One server instance: its own client, as lib/db.js opens it.
+    const url = new URL(BASE_URL);
+    url.pathname = `/${open[open.length - 1].name}`;
+    const instance = postgres(url.toString(), { max: DB_POOL_MAX, onnotice: () => {} });
+    try {
+      const release = await holdLock(sql);
+      // Every connection but one is taken by a save waiting for the lock. At least one save, so a
+      // pool of one (where the read would have no connection left) fails here.
+      const pending = Math.max(1, DB_POOL_MAX - 1);
+      const saves = [];
+      for (let i = 1; i <= pending; i++) {
+        saves.push(store.withServiceOn(instance, WID, (api) => api.createStudent({ ...STUDENT, name: `대기 ${i}` })));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const read = store.withServiceOn(instance, WID, (api) => api.getStudentList({}), null, { read: true });
+      assert.equal(await within(read, 5000), 'done', 'a read while this instance has saves pending');
+      assert.deepEqual(names(await read), ['첫째']);
+      await release();
+      await Promise.all(saves);
+      assert.equal((await stored(sql, 'Students')).length, 1 + pending);
+    } finally {
+      await instance.end({ timeout: 5 });
+    }
+  });
+
   it('a call marked read that writes is run again under the lock and saved once', async () => {
     const sql = await freshDb();
     await store.withServiceOn(sql, WID, (api) => api.createStudent({ ...STUDENT, name: '첫째' }));

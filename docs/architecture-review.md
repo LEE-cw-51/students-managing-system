@@ -137,7 +137,7 @@ AI 경로는 둘입니다. 앱 안의 AI 비서(`/api/agent`)와 Claude 커넥�
   2. 필요한 표만 읽습니다. 서비스가 `table(name)`을 처음 부를 때 그 표를 읽게 바꿉니다. 이때 저장소가 비동기가 되므로 서비스 전체에 영향이 큽니다. 대안으로 요청 종류별로 읽을 표 목록을 미리 정합니다.
   3. `Lessons`와 `HomeworkChecks`를 달 단위 행으로 쪼개거나 정식 표로 옮깁니다. 이 결정은 ADR로 남깁니다.
 - **지금 할 것**: 운영 DB에서 작업공간별 `lms.kv` 크기를 한 번 봅니다. 가장 큰 작업공간이 5MB를 넘으면 1단계를 시작합니다.
-- **진행**: 1단계는 했습니다. 조회 요청은 잠금을 기다리지 않고, 2~3단계의 시작 조건과 크기 확인 SQL은 [ADR-0004](adr/0004-read-without-workspace-lock.md)에 있습니다.
+- **진행**: 1단계는 했습니다. 조회 요청은 잠금을 기다리지 않고, 인스턴스마다 DB 연결을 3개로 늘려 같은 인스턴스의 저장 뒤에도 서지 않습니다. 2~3단계의 시작 조건과 크기 확인 SQL은 [ADR-0004](adr/0004-read-without-workspace-lock.md)에 있습니다.
 
   ```sql
   select workspace_id, name, pg_column_size(rows) as bytes
