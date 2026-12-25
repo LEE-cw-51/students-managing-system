@@ -32,6 +32,10 @@ TEST_DATABASE_URL=postgres://postgres:pg@localhost:54329/postgres npm run test:p
 # PowerShell: $env:TEST_DATABASE_URL="postgres://postgres:pg@localhost:54329/postgres"; npm run test:pg
 ```
 
+PR을 올리거나 `main`에 합치면 GitHub Actions(`.github/workflows/ci.yml`)가 `npm test`, 위의 Postgres 검사, `npm audit --omit=dev --audit-level=high`, `npm run build`를 차례로 돌립니다.
+
+데이터가 쌓였을 때 주요 화면이 얼마나 느려지는지는 `node scripts/bench-views.js`로 잽니다(가상 데이터, 서버 안 계산 시간만).
+
 브라우저에서 `http://127.0.0.1:8787` 로 접속해 이메일과 비밀번호로 로그인합니다. 처음에는 `ADMIN_EMAIL` + `LMS_PASSWORD`로 로그인하면 관리자 계정이 만들어집니다(아래 [계정과 작업공간](#계정과-작업공간)). 샘플 데이터가 필요하면 `npm run seed` 를 한 번 실행하세요.
 
 Postgres 없이 화면만 확인하려면 개발 전용 파일 저장소를 씁니다(운영 빌드에서는 꺼집니다). 처음 실행할 때 기본 작업공간에 데모 반·학생·수업 기록이 자동으로 들어갑니다.
