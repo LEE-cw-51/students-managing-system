@@ -21,7 +21,8 @@ export default async function LmsLayout({ children }) {
     ai_enabled: isAiConfigured(),
     agent_enabled: isAgentConfigured(),
     user: { email: session.email, name: session.name, role: session.role },
-    // Whether this user owns the workspace: only owners may download or delete all of its data.
+    // Whether this user owns the workspace: the settings screen and the owner-only buttons follow it
+    // (docs/adr/0003-workspace-roles.md). A field added here must be added to SERVER_BOOT_KEYS too.
     owner: await workspaceRoleOf(session.uid, session.wid).then((r) => r === 'owner', () => false)
   };
   return (

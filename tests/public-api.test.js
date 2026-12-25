@@ -97,18 +97,28 @@ describe('read-only public names', () => {
     });
   });
 
-  it('write nothing on a workspace with data', () => {
+  it('write nothing on a workspace with data, and every one of them was really run', () => {
     const base = createMemoryStore({ today: TODAY, now: TODAY + 'T18:00:00' });
     const seedApi = LMS.createService(base);
     seedApi.ensureSchema();
     seedRich(seedApi, TODAY);
-    const wrote = [];
-    const store = Object.assign({}, base, { writeTable(name, rows) { wrote.push(name); return base.writeTable(name, rows); } });
     const student = base.readTable('Students')[0].student_id;
     const cls = base.readTable('Classes')[0].class_id;
+    // The demo data has no make-up, exam period or assistant conversation: the reads of those need one.
+    const period = seedApi.saveExamPeriod({ title: '기말 대비', start_date: '2026-12-28', end_date: '2027-01-08' });
+    const makeup = seedApi.saveMakeupSession({ makeup_date: '2026-12-26', kind: '학생', student_id: student, title: '보강' });
+    const conversation = seedApi.saveAgentTurn({ message: '질문', reply: '답' }).conversation_id;
+    const rel = base.readTable('StudentClasses')[0];
+    assert.ok(period.exam_period_id && makeup.makeup_id && conversation && rel.id);
+
+    const wrote = [];
+    const store = Object.assign({}, base, { writeTable(name, rows) { wrote.push(name); return base.writeTable(name, rows); } });
     // Each name is tried with every argument shape; a call whose arguments do not fit just throws.
     const shapes = [[], [TODAY], [student], [cls], [TODAY, cls], [cls, TODAY], [student, '2026-12'], [cls, '2026-12'], ['2026-12'],
-      [student, 2026, 12], [cls, {}], [{}], [TODAY, TODAY], [student, {}], [2026, 12], [cls, 2026, 12], [{ student_id: student }], [{ class_id: cls }]];
+      [student, 2026, 12], [cls, {}], [{}], [TODAY, TODAY], [student, {}], [2026, 12], [cls, 2026, 12], [{ student_id: student }], [{ class_id: cls }],
+      [makeup.makeup_id], [period.exam_period_id], [conversation],
+      [period.exam_period_id, { kind: 'dates', title: '기말 대비', start_date: '2026-12-29', end_date: '2027-01-08' }],
+      [{ id: rel.id, start_date: '2026-04-01' }]];
     const ran = [];
     READ_API.forEach((name) => {
       let ok = 0;
@@ -124,6 +134,7 @@ describe('read-only public names', () => {
       });
       if (ok) ran.push(name);
     });
-    assert.ok(ran.length >= READ_API.size - 6, `only ${ran.length} of ${READ_API.size} read names could be called`);
+    // A name that never ran proves nothing: a new read needs an argument shape here that fits it.
+    assert.deepEqual([...READ_API].filter((n) => !ran.includes(n)), []);
   });
 });

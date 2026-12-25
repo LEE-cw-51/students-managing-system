@@ -138,7 +138,10 @@ describe('owner-only service functions', () => {
   });
 
   it('cannot be reached through an AI proposal: no agent action or connector tool calls them', () => {
-    const files = [path.join(ROOT, 'src', '08_AgentActions.js')];
+    // Everything the assistant and the connector can run a tool through. (src/07_Agent.js is left out:
+    // it defines revokeMcpConnection itself, and the registry files below are what tools are made of.)
+    const files = ['src/08_AgentActions.js', 'lib/agent.js', 'lib/agent-tools.js', 'lib/ai-propose.js', 'lib/mcp-server.js', 'lib/proposals.js']
+      .map((rel) => path.join(ROOT, rel));
     ['src/agent-actions', 'lib/mcp-tools'].forEach((dir) => {
       fs.readdirSync(path.join(ROOT, dir)).forEach((f) => files.push(path.join(ROOT, dir, f)));
     });

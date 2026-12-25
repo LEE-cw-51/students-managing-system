@@ -180,4 +180,22 @@ describe('withService on Postgres', { skip: !BASE_URL && 'TEST_DATABASE_URL not 
     const rows = await sql`select actor_id, action, target from lms.audit_logs where workspace_id = ${WID} order by id`;
     assert.deepEqual(rows.map((r) => [r.actor_id, r.action, r.target]), [[ACTOR, 'student.view', student.student_id]]);
   });
+
+  it('an audited view that also wrote is recorded once, by the run under the lock', async () => {
+    const sql = await freshDb();
+    const student = await store.withServiceOn(sql, WID, (api) => api.createStudent({ ...STUDENT, name: '첫째' }));
+    const audit = { actor: ACTOR, ip: '203.0.113.9' };
+    let calls = 0;
+    const seen = await store.withServiceOn(sql, WID, (api) => {
+      calls += 1;
+      api.saveSettings({ academy_name: '조회라더니 저장' });
+      return api.getStudent(student.student_id);
+    }, audit, { read: true });
+    assert.equal(calls, 2);
+    assert.equal(seen.name, '첫째');
+    const rows = await sql`select action, target from lms.audit_logs where workspace_id = ${WID} order by id`;
+    assert.deepEqual(rows.map((r) => [r.action, r.target]), [['student.view', student.student_id]]);
+    const settings = await store.withServiceOn(sql, WID, (api) => api.getSettings(), null, { read: true });
+    assert.equal(settings.academy_name, '조회라더니 저장');
+  });
 });

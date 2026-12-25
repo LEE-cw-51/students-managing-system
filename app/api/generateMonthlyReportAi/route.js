@@ -42,7 +42,7 @@ export async function POST(req) {
       const realName = realNameAiOn(api.getSettings());
       // Without real names the other students' names are aliased too, wherever they appear in free text.
       return { pack, realName, students: realName ? [] : api.getStudents() };
-    });
+    }, { read: true });
     const ai = await buildMonthlyAiSections(pack, { realName, students });
     await recordAudit(session.wid, auditContext(session, req), [{ action: AUDIT_ACTIONS.AI_SEND_MONTHLY_REPORT, target: String(studentId) }]);
     return NextResponse.json({
