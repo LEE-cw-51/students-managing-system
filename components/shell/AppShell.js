@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api } from '@/lib/client-api';
+import { mergeBoot } from '@/lib/shell-boot';
 import { ToastProvider } from '@/components/ui/Toast';
 import { ConfirmProvider } from '@/components/ui/ConfirmDialog';
 import GlobalSearch from './GlobalSearch';
@@ -92,8 +93,8 @@ export default function AppShell({ boot: initialBoot, children }) {
   }, []);
   const shownWidth = prefsLoaded ? clampAgentWidth(agentWidth, sidebarWidth) : agentWidth;
 
-  // Server-only fields (ai_enabled, agent_enabled, user) come from the layout and survive a refresh.
-  const refresh = useCallback(() => api('getShellBootstrap').then((next) => setBoot((prev) => ({ ...next, ai_enabled: prev.ai_enabled, agent_enabled: prev.agent_enabled, user: prev.user }))).catch(() => {}), []);
+  // The layout's fields (who is signed in, whether they own the workspace, ...) survive a refresh.
+  const refresh = useCallback(() => api('getShellBootstrap').then((next) => setBoot((prev) => mergeBoot(prev, next))).catch(() => {}), []);
 
   useEffect(() => {
     setOpen(false);

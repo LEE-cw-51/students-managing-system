@@ -189,8 +189,13 @@ describe('mcp tool surfaces', () => {
     const names = mcpTools().map((t) => t.name);
     assert.deepEqual(names.filter((n) => /setting/.test(n)), ['get_settings']);
     assert.ok(!LMS.agentActions.list().some((a) => /setting/i.test(a.name)));
-    const { api, run } = setup();
-    api.saveSettings({ mcp_token_version: '7', allowed_emails: 'a@b.c', academy_name: '테스트 학원' });
+    const { api, run, store } = setup();
+    api.saveSettings({ academy_name: '테스트 학원' });
+    api.disconnectAllMcpConnections();
+    // allowed_emails is not a key the settings screen saves: put it there as old data has it.
+    store.writeTable('Settings', LMS.settingsToRows({ ...LMS.createService(store).getSettings(), allowed_emails: 'a@b.c' }));
+    assert.equal(LMS.createService(store).getSettings().mcp_token_version, '1');
+    assert.equal(LMS.createService(store).getSettings().allowed_emails, 'a@b.c');
     const out = parse(await handleToolCall('get_settings', {}, { run, mode: 'proposal' }));
     assert.equal(out.academy_name, '테스트 학원');
     assert.equal('mcp_token_version' in out, false);
@@ -551,7 +556,7 @@ describe('/api/mcp route', () => {
     assert.deepEqual(second.result.tools.map((t) => t.name), [...READ_NAMES, ...WRITE_NAMES]);
     assert.equal((await GET(new Request('https://lms.test/api/mcp', { headers: auth }))).status, 405);
 
-    await withService(DEFAULT_WORKSPACE_ID, (api) => api.saveSettings({ mcp_token_version: '1' }));
+    await withService(DEFAULT_WORKSPACE_ID, (api) => api.disconnectAllMcpConnections());
     assertUnauthorized(await POST(rpc(LIST, auth)));
   });
 
