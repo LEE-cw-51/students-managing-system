@@ -2,8 +2,7 @@
 
 import LMS from '../../../src/00_Core.js';
 import { shortDate } from '@/lib/format';
-
-const NO_BOOK = { book_id: '', name: '교재 외' };
+import { NO_BOOK } from '@/lib/lesson-form';
 
 /** Name, plus period or ended state when another book in the list shares it. */
 export function distinctBookLabel(book, books) {
@@ -29,17 +28,6 @@ export function homeworkCheckLabel(item, books) {
   const shown = distinctBookLabel(book, list.some((b) => b.book_id === book.book_id) ? list : list.concat([book]));
   if (shown === (item.book_name || book.name)) return item.title || LMS.homeworkTitle(shown, item.text);
   return LMS.homeworkTitle(shown, item.text || '');
-}
-
-/** Stored homework items as form lines. */
-export function homeworkLines(items) {
-  return (items || []).map((it) => ({ item_id: it.item_id || '', book_id: it.book_id || '', text: it.text || it.title || '' }));
-}
-
-/** Lines to save, without blank ones, in textbook order with 교재 외 last. */
-export function homeworkPayload(lines, books) {
-  return [...books, NO_BOOK].flatMap((b) => lines.filter((h) => h.book_id === b.book_id && h.text.trim())
-    .map((h) => ({ item_id: h.item_id, book_id: h.book_id, text: h.text.trim() })));
 }
 
 /** "80~83쪽 (잘함 5/7명)" for a class item of the last lesson; counts only students already checked. */

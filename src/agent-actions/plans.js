@@ -109,6 +109,10 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           : name + ' 새로 작성: 「' + planSummary(out) + '」';
         return {
           args: out,
+          // A new plan: the registry lists its texts. An edit: only what changes, both sides.
+          details: existing ? changed.map(function (k) {
+            return { label: PLAN_LABELS[k], before: LMS.toStr(existing[k]), after: LMS.toStr(out[k]), hidden: true };
+          }) : undefined,
           target: { class_name: LMS.agentClassName(svc.table, out.class_id), date: out.period_key },
           before: existing ? planSummary(existing) : '',
           after: planSummary(out),
@@ -144,7 +148,11 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           target: { class_name: LMS.agentClassName(svc.table, plan.class_id), date: LMS.toStr(plan.period_key) },
           before: planSummary(plan),
           after: '',
-          text: planName(svc, plan) + ' 「' + planSummary(plan) + '」 삭제' + (plan.done_status ? ' (진행 결과 ' + LMS.toStr(plan.done_status) + ' 기록도 사라짐)' : '')
+          text: planName(svc, plan) + ' 「' + planSummary(plan) + '」 삭제' + (plan.done_status ? ' (진행 결과 ' + LMS.toStr(plan.done_status) + ' 기록도 사라짐)' : ''),
+          // The line has the title (or the start of the content) only.
+          details: PLAN_TEXT_FIELDS.map(function (k) {
+            return { label: '지워지는 ' + PLAN_LABELS[k], before: LMS.toStr(plan[k]), after: '', hidden: k !== 'title' };
+          })
         };
       },
       run: function (svc, args) {

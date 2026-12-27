@@ -31,6 +31,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
   require('./25_PeriodPreview.js');
   require('./26_Textbooks.js');
   require('./27_HomeworkItems.js');
+  require('./28_StudentTextbooks.js');
   LMS.serviceDomains = require('./service-domains.js');
 }
 
@@ -76,6 +77,10 @@ LMS.createService = function (store) {
   }
 
   function saveTable(name, rows) {
+    // The one way tables are written. Data saved by a newer release is read-only to this one: older
+    // code would write rows in the old shape (see ensureSchema).
+    var stored = LMS.schemaVersionOf(table('_Meta'));
+    if (stored > LMS.SCHEMA_VERSION) throw new Error(LMS.schemaAheadMessage(stored));
     store.writeTable(name, rows);
     memo[name] = rows || [];
   }
@@ -209,7 +214,8 @@ LMS.createService = function (store) {
     nextIds: nextIds,
     requireClass: requireClass,
     requireStudent: requireStudent,
-    sessionSync: sessionSync
+    sessionSync: sessionSync,
+    onAbsencesSaved: function (entries) { homework.syncAbsences(entries); }
   });
 
   homework = LMS.createHomework({
@@ -261,6 +267,7 @@ LMS.createService = function (store) {
     nextIds: nextIds,
     requireStudent: requireStudent,
     assignments: assignments,
+    sessionSync: sessionSync,
     today: function () { return store.today(); }
   });
 
@@ -303,7 +310,8 @@ LMS.createService = function (store) {
     table: table,
     saveTable: saveTable,
     nextIds: nextIds,
-    checkedStatuses: homework.checkedStatuses
+    checkedStatuses: homework.checkedStatuses,
+    syncAbsences: homework.syncAbsences
   });
 
   var shell = LMS.createShell({
@@ -367,7 +375,7 @@ LMS.createService = function (store) {
     homeworkReplaceOn_: homework.homeworkReplaceOn_,
     enrichHomeworkItem_: homework.enrichHomeworkItem_,
     priorLessonDate_: homework.priorLessonDate_,
-    studentBadges: function (s) { return views.studentBadges(s); },
+    studentBadgesOf: function (students) { return views.studentBadgesOf(students); },
     getClassPlan: classPlans.getClassPlan,
     setDailyPlanDone: function (classId, date, status) {
       return planner.setDailyPlanDone ? planner.setDailyPlanDone(classId, date, status) : null;
@@ -383,7 +391,9 @@ LMS.createService = function (store) {
     nextIds: nextIds,
     assignments: assignments,
     examPeriods: examPeriods,
-    service: function () { return service; }
+    service: function () { return service; },
+    // A throwaway copy of the tables (07_Agent basisOf_): nothing it writes is kept.
+    scratch: store.scratch === true
   }) : {};
 
   // Domain seams: renamed assignments/examPeriods + bag-keyed modules.

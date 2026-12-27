@@ -6,6 +6,7 @@
 var LMS = (typeof LMS !== 'undefined') ? LMS : {};
 if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
   LMS = require('../00_Core.js');
+  require('../28_StudentTextbooks.js');
 }
 
 var STUDENT_ID = LMS.AGENT_PARAM.studentId;
@@ -15,6 +16,73 @@ var DATE = LMS.AGENT_PARAM.date;
 var REL_ID = { type: 'string', description: '반 배정 ID (예: REL-0003). 모르면 비우고 student_id와 class_id를 함께 넣습니다.' };
 var REL_STUDENT = { type: 'string', description: '학생 ID (rel_id 대신 class_id와 함께 사용, search_students로 찾음)' };
 var REL_CLASS = { type: 'string', description: '반 ID (rel_id 대신 student_id와 함께 사용, get_student_profile의 classes 또는 list_classes로 찾음)' };
+
+var OWN_BOOKS_PARAM = {
+  type: 'array',
+  maxItems: 30,
+  description: '학생의 개별 교재 전체 목록. 목록에 없는 기존 교재는 지워지므로 get_student_profile의 textbooks를 그대로 가져와 바꿀 곳만 고칩니다.',
+  items: {
+    type: 'object',
+    properties: {
+      book_id: { type: 'string', description: '기존 교재면 그 book_id, 새 교재면 비움' },
+      name: { type: 'string', description: '교재 이름' },
+      class_id: { type: 'string', description: '이 교재를 쓰는 반 (get_student_profile의 classes). 비우면 학생이 다니는 모든 반' },
+      from: DATE('시작일 (모르면 비움)'),
+      to: DATE('다 쓴 날 (사용 중이면 비움)'),
+      units: {
+        type: 'array',
+        description: '이 교재의 단원 전체 목록 (순서대로). 넣지 않으면 기존 단원을 그대로 둡니다',
+        items: {
+          type: 'object',
+          properties: {
+            unit_id: { type: 'string', description: '기존 단원이면 그 unit_id, 새 단원이면 비움' },
+            title: { type: 'string', description: '단원 이름' },
+            completed: { type: 'boolean', description: '끝낸 단원이면 true' }
+          },
+          required: ['title']
+        }
+      }
+    },
+    required: ['name']
+  }
+};
+
+/**
+ * The full book and unit lists a set_student_textbooks call asks for. A new book gets a key ('new-1')
+ * its units point at; a book without units keeps its stored ones.
+ */
+function stuOwnInput_(row, sent, curriculum) {
+  var stored = LMS.studentTextbooks(row);
+  var storedUnits = LMS.studentCurriculum(row);
+  var books = sent.map(function (b, i) {
+    var id = stuStr_(b && b.book_id);
+    // A proposal being applied names its new books 'new-N', as its preview did.
+    if (id && !/^new-\d+$/.test(id) && !stored.some(function (x) { return x.book_id === id; })) {
+      throw new Error('개별 교재(' + id + ')를 찾을 수 없습니다. get_student_profile로 book_id를 확인하고, 새 교재는 book_id를 비워 주세요.');
+    }
+    return { book_id: id || 'new-' + (i + 1), class_id: stuStr_(b && b.class_id), name: stuStr_(b && b.name), from: stuStr_(b && b.from), to: stuStr_(b && b.to) };
+  });
+  if (Array.isArray(curriculum)) return { textbooks: books, curriculum: curriculum };
+  curriculum = [];
+  books.forEach(function (b, i) {
+    var units = sent[i] && sent[i].units;
+    if (Array.isArray(units)) {
+      units.forEach(function (u) {
+        curriculum.push({ unit_id: stuStr_(u && u.unit_id), book_id: b.book_id, title: stuStr_(u && u.title), completed: !!(u && u.completed === true) });
+      });
+    } else {
+      storedUnits.filter(function (u) { return u.book_id === b.book_id; }).forEach(function (u) { curriculum.push(u); });
+    }
+  });
+  return { textbooks: books, curriculum: curriculum };
+}
+
+/** Books and units without ids, for comparing what was saved with what was asked. */
+function stuOwnKey_(books, units) {
+  return JSON.stringify(books.map(function (b) {
+    return [b.name, b.class_id, b.from, b.to, units.filter(function (u) { return u.book_id === b.book_id; }).map(function (u) { return [u.title, !!u.completed]; })];
+  }));
+}
 
 var STUDENT_FIELDS = {
   name: { type: 'string', description: '학생 이름' },
@@ -189,12 +257,18 @@ var actions = {
       var changes = stuPickFields_(args);
       var input = LMS.validateStudentInput(Object.assign({}, row, changes), true);
       var diff = [];
+      var aiDiff = [];
+      var details = [];
       var out = { student_id: row.student_id };
       Object.keys(changes).forEach(function (k) {
         var next = k === 'enrollment_date' ? (input.enrollment_date || stuStr_(row.enrollment_date)) : input[k];
         if (stuStr_(row[k]) === next) return;
         out[k] = next;
-        diff.push(STU_FIELD_LABELS_[k] + ' ' + (stuShort_(row[k]) || '없음') + ' → ' + (stuShort_(next) || '없음'));
+        details.push({ label: STU_FIELD_LABELS_[k], before: stuStr_(row[k]), after: next });
+        var line = STU_FIELD_LABELS_[k] + ' ' + (stuShort_(row[k]) || '없음') + ' → ' + (stuShort_(next) || '없음');
+        diff.push(line);
+        // The AI is told that a phone number changes, not the stored number or the new one.
+        aiDiff.push(k === 'student_phone' || k === 'parent_phone' ? STU_FIELD_LABELS_[k] + ' 변경 ' + LMS.PHONE_OMITTED : line);
       });
       if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
       if (args.sync_class_start && out.enrollment_date) out.sync_class_start = true;
@@ -205,7 +279,9 @@ var actions = {
         target: { student_id: row.student_id, student_name: stuStr_(row.name) },
         before: diff.join(', '),
         after: '',
-        text: stuStr_(row.name) + ' 정보 수정: ' + diff.join(', ') + note
+        text: stuStr_(row.name) + ' 정보 수정: ' + diff.join(', ') + note,
+        details: details,
+        ai_text: stuStr_(row.name) + ' 정보 수정: ' + aiDiff.join(', ') + note
       };
     },
     run: function (svc, args) {
@@ -216,6 +292,84 @@ var actions = {
       var row = LMS.findById(svc.table('Students'), 'student_id', args.student_id);
       var ok = !!row && STU_FIELDS_.every(function (k) { return args[k] === undefined || stuStr_(row[k]) === stuStr_(args[k]); });
       return { ok: ok, after: row ? stuStr_(row.name) : '' };
+    }
+  },
+
+  set_student_textbooks: {
+    label: '개별 교재 설정',
+    progress: '개별 교재 준비 중',
+    description: '개별 진도를 나가는 학생의 개별 교재(이름·쓰는 반·기간·단원)를 정합니다. textbooks에 전체 목록을 넣습니다. ' +
+      'class_books_too가 true면 반 교재 진도와 함께 기록하고, false면 개별 교재 진도를 적은 날은 반 진도 대신 그 진도로 기록합니다. ' +
+      '그날 개별 교재 진도는 save_own_book_progress로 적습니다. student_id는 search_students로 찾습니다.',
+    surfaces: ['assistant', 'mcp'],
+    limits: { textbooks: '권' },
+    parameters: {
+      type: 'object',
+      properties: {
+        student_id: STUDENT_ID,
+        textbooks: OWN_BOOKS_PARAM,
+        class_books_too: { type: 'boolean', description: '반 교재 진도도 함께 기록할지 (넣지 않으면 그대로)' }
+      },
+      required: ['student_id', 'textbooks']
+    },
+    preview: function (svc, args) {
+      args = args || {};
+      var row = stuRow_(svc, args.student_id);
+      if (!Array.isArray(args.textbooks)) throw new Error('textbooks에 개별 교재 전체 목록을 넣어 주세요.');
+      var input = stuOwnInput_(row, args.textbooks, args.curriculum);
+      var n = 0;
+      var make = function () { n += 1; return 'new-check-' + n; };
+      var classIds = svc.table('Classes').map(function (c) { return stuStr_(c.class_id); });
+      var next = LMS.normalizeStudentTextbooks(input, row, make, make, classIds);
+      var before = LMS.studentTextbooks(row);
+      var beforeUnits = LMS.studentCurriculum(row);
+      var className = function (id) { return id ? LMS.agentClassName(svc.table, id) : '모든 반'; };
+      var diff = LMS.textbookChanges(before, next.textbooks);
+      // The line counts the units of a book; which they are, and which are done, goes in the details.
+      var details = [];
+      var unitLines = function (list) { return list.map(function (u) { return (u.completed ? '✓ ' : '· ') + stuStr_(u.title); }).join('\n'); };
+      before.forEach(function (b) {
+        if (next.textbooks.some(function (x) { return x.book_id === b.book_id; })) return;
+        var gone = beforeUnits.filter(function (u) { return u.book_id === b.book_id; });
+        if (gone.length) details.push({ label: '「' + stuStr_(b.name) + '」 지워지는 단원', before: unitLines(gone), after: '', hidden: true });
+      });
+      next.textbooks.forEach(function (b) {
+        var prev = before.filter(function (x) { return x.book_id === b.book_id; })[0];
+        if (prev && prev.class_id !== b.class_id) diff.push('교재 「' + b.name + '」 반 ' + className(prev.class_id) + ' → ' + className(b.class_id));
+        if (!prev && b.class_id) diff.push('교재 「' + b.name + '」 반 ' + className(b.class_id));
+        var was = beforeUnits.filter(function (u) { return u.book_id === b.book_id; });
+        var now = next.curriculum.filter(function (u) { return u.book_id === b.book_id; });
+        var key = function (list) { return JSON.stringify(list.map(function (u) { return [u.title, u.completed]; })); };
+        if (key(was) !== key(now)) {
+          diff.push('「' + b.name + '」 단원 ' + now.length + '개(끝냄 ' + now.filter(function (u) { return u.completed; }).length + '개)');
+          details.push({ label: '「' + stuStr_(b.name) + '」 단원', before: unitLines(was), after: unitLines(now), hidden: true });
+        }
+      });
+      var out = { student_id: row.student_id, textbooks: input.textbooks, curriculum: input.curriculum };
+      if (args.class_books_too !== undefined && args.class_books_too !== null) {
+        var withClass = args.class_books_too === true || stuStr_(args.class_books_too) === 'true' || stuStr_(args.class_books_too) === 'Y';
+        out.class_books_too = withClass ? 'Y' : '';
+        if (withClass !== LMS.studentBooksWithClass(row)) diff.push(withClass ? '반 교재 진도와 함께 기록' : '개별 교재 진도를 적은 날은 반 진도 대신 기록');
+      }
+      if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
+      return {
+        args: out,
+        target: { student_id: row.student_id, student_name: stuStr_(row.name) },
+        before: diff.join(', '),
+        after: '',
+        text: stuStr_(row.name) + ' 개별 교재: ' + diff.join(', '),
+        details: details
+      };
+    },
+    run: function (svc, args) {
+      return svc.api.saveStudentTextbooks(args);
+    },
+    verify: function (svc, args) {
+      var row = LMS.findById(svc.table('Students'), 'student_id', args.student_id);
+      var units = (args.curriculum || []).filter(function (u) { return stuStr_(u.title); });
+      var ok = !!row && stuOwnKey_(LMS.studentTextbooks(row), LMS.studentCurriculum(row)) === stuOwnKey_(args.textbooks, units) &&
+        (args.class_books_too === undefined || (LMS.studentBooksWithClass(row) ? 'Y' : '') === args.class_books_too);
+      return { ok: ok, after: row ? LMS.studentTextbooks(row).map(function (b) { return b.name; }).join(', ') : '' };
     }
   },
 

@@ -87,9 +87,7 @@ async function issueTokens(session = admin) {
 }
 
 async function bumpTokenVersion(workspaceId = DEFAULT_WORKSPACE_ID) {
-  const next = String(Number(await currentTokenVersion(workspaceId)) + 1);
-  await withService(workspaceId, (api) => api.saveSettings({ mcp_token_version: next }));
-  return next;
+  return withService(workspaceId, (api) => api.disconnectAllMcpConnections().mcp_token_version);
 }
 
 /** Runs fn with Date.now moved forward by seconds. */

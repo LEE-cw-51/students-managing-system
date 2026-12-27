@@ -1,5 +1,5 @@
 /**
- * Workspace settings (Settings rows): read map, merge-save, single-key save.
+ * Workspace settings (Settings rows): read map, merge-save, single-key save, connector disconnect.
  * Owns Settings table writes and mcp_write_mode / real_name_ai normalization on save.
  * Server-only: reads tables.
  */
@@ -29,8 +29,10 @@ LMS.createSettings = function (ctx) {
     var storedMode = current.mcp_write_mode;
     var storedRealName = current.real_name_ai;
     var storedRealNameAt = current.real_name_ai_at;
-    Object.keys(map || {}).forEach(function (k) {
-      current[k] = map[k];
+    // Only the keys the settings screen owns. Anything else in the map is ignored: the browser sends
+    // this map, and keys such as mcp_token_version or real_name_ai_at are the server's to write.
+    LMS.EDITABLE_SETTINGS.forEach(function (k) {
+      if (map && Object.prototype.hasOwnProperty.call(map, k)) current[k] = map[k];
     });
     current.mcp_write_mode = LMS.mcpWriteModeToStore(map, storedMode);
     if (map && Object.prototype.hasOwnProperty.call(map, 'real_name_ai')) {
@@ -48,6 +50,18 @@ LMS.createSettings = function (ctx) {
     return current;
   }
 
+  /**
+   * "Claude 연결 끊기": every access the connector was given stops working, because tokens carry the
+   * version they were issued under (lib/oauth.js). The server counts; the caller sends nothing.
+   */
+  function disconnectAllMcpConnections() {
+    var current = settings();
+    var version = parseInt(current.mcp_token_version, 10);
+    current.mcp_token_version = String(isFinite(version) && version >= 0 ? version + 1 : 1);
+    saveTable('Settings', LMS.settingsToRows(current));
+    return { mcp_token_version: current.mcp_token_version };
+  }
+
   function saveSetting(key, value) {
     var obj = {};
     obj[key] = value;
@@ -58,7 +72,8 @@ LMS.createSettings = function (ctx) {
     settings: settings,
     getSettings: getSettings,
     saveSettings: saveSettings,
-    saveSetting: saveSetting
+    saveSetting: saveSetting,
+    disconnectAllMcpConnections: disconnectAllMcpConnections
   };
 };
 

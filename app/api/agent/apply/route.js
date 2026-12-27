@@ -20,7 +20,7 @@ export async function POST(req) {
   }
   const body = await req.json().catch(() => ({}));
   try {
-    const data = await apply(APP_SESSION, body, serviceFor(session));
+    const data = await apply(APP_SESSION, body, serviceFor(session, req));
     return NextResponse.json({ ok: true, data });
   } catch (e) {
     return errorResponse(e);

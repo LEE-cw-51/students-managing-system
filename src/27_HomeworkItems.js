@@ -70,10 +70,12 @@ function titleOnlyLine_(sent) {
  * Same-named books can share a title; each stored row is used once, and a title-only list that cannot
  * name every such row is refused instead of collapsing them onto the first book.
  * Running it on its own result changes nothing.
- * books: LMS.homeworkBooks; storedItems: the owner's stored items of the day.
+ * books: LMS.homeworkBooks; storedItems: the owner's stored items of the day; sharedItems: for a
+ * student's own list, the class's items, looked at only when the student has no match.
  */
-LMS.resolveHomeworkItems = function (list, books, storedItems) {
+LMS.resolveHomeworkItems = function (list, books, storedItems, sharedItems) {
   storedItems = storedItems || [];
+  sharedItems = sharedItems || [];
   var sentList = Array.isArray(list) ? list : [];
   var titleOnlyCounts = {};
   sentList.forEach(function (sent) {
@@ -100,9 +102,12 @@ LMS.resolveHomeworkItems = function (list, books, storedItems) {
       var unusedStored = storedItems.filter(function (row) {
         return !used[storedKey_(row, storedItems)];
       });
-      var same = unusedStored.filter(function (row) { return oneLine_(row.title) === text; });
+      var sameTitle = function (row) { return oneLine_(row.title) === text; };
+      var same = unusedStored.filter(sameTitle);
+      if (!same.length) same = sharedItems.filter(sameTitle);
       // "80쪽" sent without its textbook name: the stored line with that text, when only one textbook has it.
       if (!same.length) same = sameTextInOneBook_(unusedStored, text);
+      if (!same.length) same = sameTextInOneBook_(unusedStored.concat(sharedItems), text);
       var stored = same.filter(function (row) { return itemId && LMS.toStr(row.item_id) === itemId; })[0] || same[0];
       var kept = stored ? LMS.homeworkItemBook(stored) : null;
       if (stored) used[storedKey_(stored, storedItems)] = true;

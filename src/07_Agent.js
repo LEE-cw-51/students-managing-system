@@ -26,8 +26,98 @@ LMS.AGENT_SOURCE_MCP = 'mcp';
 LMS.AGENT_SOURCE_ASSISTANT = 'assistant';
 // Connector turns start with this; rows saved before `source` existed are told apart by it.
 LMS.MCP_MESSAGE_PREFIX = '[Claude 커넥터]';
+// What the AI reads in place of counseling text, of a change line that quotes stored text, and of a
+// phone number, unless the workspace allowed real names (Settings real_name_ai).
+LMS.COUNSELING_OMITTED = '(상담 원문은 외부 AI에 보내지 않습니다)';
+LMS.AI_CHANGE_OMITTED = '(변경 내용은 외부 AI에 보내지 않습니다)';
+LMS.PHONE_OMITTED = '(전화번호 생략)';
+// Write tools whose change line can quote counseling text or a phone number. Their previews always
+// give ai_text, the line the AI may read; a stored call of one of them without it was saved before
+// ai_text existed and goes out with no detail.
+LMS.AGENT_AI_LINE_TOOLS = ['create_counseling', 'update_counseling', 'delete_counseling', 'update_task_status', 'update_student'];
+
+// Full-width digits, the many dashes and special spaces read as their plain forms. One character for
+// one, so a place found in the plain text is the same place in the original.
+function plainForPhones_(text) {
+  return text
+    .replace(/[\uFF10-\uFF19]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+    .replace(/[\u2010-\u2015\u2212\uFF0D\u301C\uFF5E~]/g, '-')
+    .replace(/[\t\u00A0\u2000-\u200A\u202F\u3000]/g, ' ')
+    .replace(/\uFF08/g, '(').replace(/\uFF09/g, ')').replace(/\uFF0B/g, '+').replace(/\uFF0E/g, '.');
+}
+
+var PHONE_RES_ = (function () {
+  var sep = '[ ().\\-_]{0,3}';
+  var rest = sep + '\\d{3,4}' + sep + '\\d{4}(?!\\d)';
+  // A prefix may stand in brackets of its own: (010) 1234-5678.
+  function prefixed(prefix) { return '(?:\\((?:' + prefix + ')\\)|(?:' + prefix + '))' + rest; }
+  // Mobile, internet and safe numbers: long enough prefixes to be taken wherever they stand.
+  var mobile = '01[016789]|0(?:50\\d|30\\d|60|70|80)';
+  // Seoul 02 and the other area codes: not inside a date, a time or a decimal (2026-02-1234).
+  var area = '0(?:2|[3-6][1-5])';
+  var abroad = '\\+82' + sep + '0?' + sep + '(?:1[016789]|50\\d|70|80|2|[3-6][1-5])|(?<!\\d)82-?1[016789]';
+  return [
+    new RegExp('(?<!\\d|0\\.)' + prefixed(abroad), 'g'),
+    new RegExp('(?<!\\d|0\\.)' + prefixed(mobile), 'g'),
+    new RegExp('(?<!\\d[-.:/]?)' + prefixed(area), 'g'),
+    // Nationwide business numbers. 1600 and 1800 are left out: 1800-2000 is a time or an amount.
+    /(?<!\d[-.:/]?)1(?:5(?:22|44|66|77|88|99)|6(?:44|61|66|70|88)|8(?:11|33|55|77|99))-\d{4}(?![\d-])/g,
+    // The beginning of a number that a cut text ends with: "어머니 010-2222-33…".
+    new RegExp('(?<!\\d[-.:/]?|_)\\(?(?:\\+82|0[1-8])(?:' + sep + '\\d)+' + sep + '(?=…)', 'g')
+  ];
+})();
+
+/**
+ * Text with the phone numbers it can recognise replaced by LMS.PHONE_OMITTED: mobile, 070, 050x, 080,
+ * area codes, +82 and 15xx-xxxx, with any usual separator or none, and one cut off by "…". A number
+ * written without its prefix (1234-5678) cannot be told from a range and stays.
+ */
+LMS.maskPhones = function (value) {
+  return PHONE_RES_.reduce(function (text, re) {
+    var plain = plainForPhones_(text);
+    var out = '';
+    var from = 0;
+    plain.replace(re, function (hit) {
+      var at = arguments[arguments.length - 2];
+      out += text.slice(from, at) + LMS.PHONE_OMITTED;
+      from = at + hit.length;
+      return hit;
+    });
+    return out + text.slice(from);
+  }, LMS.toStr(value));
+};
+
+/** True when a value (text, list or object) holds one of the texts the AI reads in place of withheld data. */
+LMS.hasOmittedText = function (value) {
+  if (typeof value === 'string') {
+    // Without the brackets: a model that writes the text back may drop them.
+    return [LMS.COUNSELING_OMITTED, LMS.AI_CHANGE_OMITTED, LMS.PHONE_OMITTED].some(function (t) { return value.indexOf(t.slice(1, -1)) >= 0; });
+  }
+  if (!value || typeof value !== 'object') return false;
+  return Object.keys(value).some(function (k) { return LMS.hasOmittedText(value[k]); });
+};
+
+/**
+ * The line of one proposed change as the AI may read it when real names are off.
+ * call: { tool, label, text, ai_text } (a preview with its tool, or a stored proposal call).
+ */
+LMS.agentChangeForAi = function (call) {
+  var c = call || {};
+  var line = LMS.toStr(c.ai_text);
+  if (!line) {
+    line = LMS.AGENT_AI_LINE_TOOLS.indexOf(LMS.toStr(c.tool)) >= 0
+      ? (LMS.toStr(c.label) || '변경') + ' ' + LMS.AI_CHANGE_OMITTED
+      : LMS.toStr(c.text);
+  }
+  return LMS.maskPhones(line);
+};
 // Applying or rejecting a proposal already settled some other way (applied, rejected, failed).
 LMS.AGENT_PROPOSAL_SETTLED = 'AGENT_PROPOSAL_SETTLED';
+// Approving a proposal whose card no longer says what would happen: the data changed since.
+LMS.AGENT_PROPOSAL_STALE = 'AGENT_PROPOSAL_STALE';
+LMS.AGENT_PROPOSAL_STALE_MESSAGE = '제안한 뒤에 내용이 바뀌어 반영하지 않았습니다. 카드를 지금 내용으로 고쳤으니 확인하고 다시 승인해 주세요.';
+// Approving several at once a proposal that holds a text the teacher has to open to read.
+LMS.AGENT_PROPOSAL_REVIEW_MESSAGE = '내용이 길어 한꺼번에 반영하지 않았습니다. 전체 보기로 확인한 뒤 이 제안만 따로 반영해 주세요.';
 // Error codes the API passes to the browser (lib/api-error.js maps them to HTTP statuses).
 LMS.AGENT_CONVERSATION_NOT_FOUND = 'CONVERSATION_NOT_FOUND';
 
@@ -74,8 +164,15 @@ LMS.createAgent = function (ctx) {
       result: row.result || null,
       verification_status: row.verification_status || '',
       created_at: row.created_at,
-      executed_at: row.executed_at || ''
+      executed_at: row.executed_at || '',
+      // The card as stored; a client sends it back with an approval (applyAgentProposal `seen`).
+      card: cardOf_(row)
     };
+  }
+
+  /** A fingerprint of everything the cards of a proposal show. */
+  function cardOf_(row) {
+    return LMS.textDigest((Array.isArray(row.calls) ? row.calls : []).map(shownOf_).join('\n'));
   }
 
   function conversationMessages(conversationId) {
@@ -125,14 +222,31 @@ LMS.createAgent = function (ctx) {
     return hit ? { conversation_id: hit.conversation_id } : null;
   }
 
-  /** Server-only: the last messages of a conversation as model history ({ role, content }). */
-  function getAgentHistory(conversationId, limit) {
+  /**
+   * Server-only: the last messages of a conversation as model history ({ role, content }).
+   * forAi: real names are off, so a turn the Claude connector put up is given as the lines the AI
+   * may read (LMS.agentChangeForAi) and not as the stored message, which quotes the change in full
+   * for the teacher. A teacher's own message that happens to start like one is given as typed.
+   */
+  function getAgentHistory(conversationId, limit, forAi) {
     if (!conversationId) return [];
     var conv = LMS.findById(table('AgentConversations'), 'conversation_id', conversationId);
     if (!conv) throw conversationNotFound_();
     var proposals = table('AgentProposals');
-    return conversationMessages(conversationId).slice(-(limit || LMS.AGENT_HISTORY_LIMIT)).map(function (m) {
+    var all = conversationMessages(conversationId);
+    var from = Math.max(0, all.length - (limit || LMS.AGENT_HISTORY_LIMIT));
+    return all.slice(from).map(function (m, i) {
       var content = LMS.toStr(m.content);
+      if (forAi && m.role !== 'assistant' && content.indexOf(LMS.MCP_MESSAGE_PREFIX) === 0) {
+        // The proposal hangs on the reply saved with this message; a connector turn always has one.
+        var reply = all[from + i + 1];
+        var put = reply && reply.proposal_id ? LMS.findById(proposals, 'proposal_id', reply.proposal_id) : null;
+        var typed = reply && (put ? proposalSource_(put, [conv]) !== LMS.AGENT_SOURCE_MCP : !reply.proposal_id);
+        if (!typed) {
+          var lines = put && Array.isArray(put.calls) ? put.calls.map(LMS.agentChangeForAi) : [LMS.AI_CHANGE_OMITTED];
+          content = LMS.MCP_MESSAGE_PREFIX + ' ' + lines.join('\n');
+        }
+      }
       var p = m.proposal_id ? LMS.findById(proposals, 'proposal_id', m.proposal_id) : null;
       if (p) content += '\n[변경 제안 ' + p.proposal_id + ' 상태: ' + p.status + ']';
       return { role: m.role === 'assistant' ? 'assistant' : 'user', content: content };
@@ -155,7 +269,62 @@ LMS.createAgent = function (ctx) {
 
   /** Server-only: check one proposed change without writing. Throws when it cannot run. */
   function previewAgentAction(tool, args) {
-    return LMS.agentActions.preview(svc(), tool, args);
+    var p = LMS.agentActions.preview(svc(), tool, args);
+    if (!ctx.scratch) p.basis = basisOf_(tool, p.args);
+    return p;
+  }
+
+  // Tables a change writes on the side (id counters, the assistant's own records): not what it is about.
+  var BASIS_SKIP_ = { _Meta: true, AgentConversations: true, AgentMessages: true, AgentProposals: true, AgentUsage: true };
+
+  /**
+   * A fingerprint of the stored values this change would overwrite or delete ('' when it only adds).
+   * The change is run on a copy of the tables, nothing is saved; what the copy lost is the basis:
+   * for a row it changes, the old value of each field it changes; for a row it deletes, the row.
+   * Kept with the proposal, so approval can tell that one of those values was changed since
+   * (also one the card does not show: a memo of a task to delete, the notes a batch overwrites).
+   */
+  function basisOf_(tool, args) {
+    var copies = {};
+    var written = {};
+    var scratch = LMS.createService({
+      scratch: true,
+      readTable: function (name) {
+        if (!Object.prototype.hasOwnProperty.call(copies, name)) copies[name] = JSON.parse(JSON.stringify(table(name)));
+        return copies[name];
+      },
+      writeTable: function (name, rows) { copies[name] = rows || []; written[name] = true; },
+      now: ctx.now,
+      today: ctx.today
+    });
+    scratch.runAgentActionOnScratch(tool, args);
+    var same = function (a, b) { return JSON.stringify(sorted_(plain_(a))) === JSON.stringify(sorted_(plain_(b))); };
+    var lost = [];
+    Object.keys(written).sort().forEach(function (name) {
+      if (BASIS_SKIP_[name]) return;
+      var key = LMS.TABLES[name] && LMS.TABLES[name][0];
+      var next = {};
+      copies[name].forEach(function (r) { if (r && key) next[LMS.toStr(r[key])] = r; });
+      table(name).forEach(function (row) {
+        var id = key ? LMS.toStr(row[key]) : '';
+        var now = key ? next[id] : null;
+        var was = {};
+        Object.keys(row).forEach(function (k) {
+          if (k !== 'updated_at' && (!now || !same(row[k], now[k]))) was[k] = plain_(row[k]);
+        });
+        if (now) Object.keys(now).forEach(function (k) { if (!(k in row) && k !== 'updated_at' && !same('', now[k])) was[k] = ''; });
+        if (Object.keys(was).length) lost.push([name, id, sorted_(was)]);
+      });
+    });
+    return lost.length ? LMS.textDigest(JSON.stringify(lost)) : '';
+  }
+
+  function plain_(v) { return v === undefined || v === null ? '' : v; }
+
+  /** Only on the copy basisOf_ makes: runs a change without the checks of an approval. */
+  function runAgentActionOnScratch(tool, args) {
+    if (!ctx.scratch) throw new Error('runAgentActionOnScratch is for the scratch copy only.');
+    LMS.agentActions.get(tool).run(svc(), args);
   }
 
   /**
@@ -317,7 +486,7 @@ LMS.createAgent = function (ctx) {
     var calls = (Array.isArray(data.calls) ? data.calls : []).map(function (c) {
       // Attached preview wins: AI write turns preview once upstream (ai-propose).
       var preview = c.preview ? c.preview : previewAgentAction(c.tool, c.args);
-      return { tool: c.tool, label: LMS.agentActions.get(c.tool).label, args: preview.args, target: preview.target, before: preview.before, after: preview.after, text: preview.text };
+      return storedCall_(c.tool, preview);
     });
     if (calls.length) {
       var proposals = table('AgentProposals');
@@ -373,9 +542,14 @@ LMS.createAgent = function (ctx) {
     return args;
   }
 
-  function applyAgentProposal(proposalId, selected, overrides) {
+  function applyAgentProposal(proposalId, selected, overrides, seen) {
     var row = requireProposal(proposalId);
     if (!mustSettle(row, 'applied')) return slimProposal(row);
+    // The teacher approves the card on the screen. If that is not the stored card any more (it was
+    // brought up to date by another attempt, in another tab), it has to be looked at again.
+    if (seen !== undefined && seen !== null && LMS.toStr(seen) !== cardOf_(row)) {
+      return Object.assign(slimProposal(row), { stale: true });
+    }
     var calls = row.calls || [];
     var chosen = null;
     if (Array.isArray(selected)) {
@@ -391,6 +565,26 @@ LMS.createAgent = function (ctx) {
     }
     var over = overrides && typeof overrides === 'object' && !Array.isArray(overrides) ? overrides : null;
     var s = svc();
+    // The card must still say what would happen. All chosen calls are checked against the data as it
+    // is before any of them runs, the same way they were previewed when the proposal was made.
+    var now = calls.map(function (c, i) {
+      if (chosen && !chosen[i]) return null;
+      try {
+        return storedCall_(c.tool, previewAgentAction(c.tool, c.args));
+      } catch (e) {
+        // The stored arguments cannot run as they are; what the teacher typed on the card may.
+        if (over && Object.prototype.hasOwnProperty.call(over, i)) return null;
+        throw e;
+      }
+    });
+    if (now.some(function (n, i) { return n && !sameCard_(n, calls[i]); })) {
+      var all = table('AgentProposals');
+      var kept = LMS.findById(all, 'proposal_id', proposalId);
+      kept.calls = calls.map(function (c, i) { return now[i] ? Object.assign({}, now[i], { args: c.args }) : c; });
+      kept.summary = kept.calls.map(function (c) { return c.text; }).join('\n');
+      saveTable('AgentProposals', all);
+      return Object.assign(slimProposal(kept), { stale: true });
+    }
     var results = calls.map(function (c, i) {
       if (chosen && !chosen[i]) return { tool: c.tool, text: c.text, skipped: true };
       var args = c.args;
@@ -408,6 +602,49 @@ LMS.createAgent = function (ctx) {
     row.executed_at = ctx.now();
     saveTable('AgentProposals', rows);
     return slimProposal(row);
+  }
+
+  /** One call of a proposal as stored: its arguments and what the card shows of it. */
+  function storedCall_(tool, preview) {
+    var call = {
+      tool: tool, label: LMS.agentActions.get(tool).label, args: preview.args, target: preview.target,
+      before: preview.before, after: preview.after, text: preview.text,
+      // What the line does not show whole (src/08_AgentActions.js detailsOf); the teacher only, never the AI.
+      details: Array.isArray(preview.details) ? preview.details : [],
+      // The stored values the change overwrites or deletes, as a fingerprint (basisOf_).
+      basis: LMS.toStr(preview.basis)
+    };
+    // The line the AI may read, kept only where it differs from the teacher's (LMS.agentChangeForAi).
+    if (preview.ai_text && preview.ai_text !== preview.text) call.ai_text = LMS.toStr(preview.ai_text);
+    else if (LMS.AGENT_AI_LINE_TOOLS.indexOf(LMS.toStr(tool)) >= 0) call.ai_text = LMS.toStr(preview.text);
+    return call;
+  }
+
+  /** What the card of a stored call tells the teacher, as one string to compare. */
+  function shownOf_(call) {
+    return JSON.stringify(sorted_([
+      LMS.toStr(call.text), plain_(call.before), plain_(call.after), Array.isArray(call.details) ? call.details : [], LMS.toStr(call.basis)
+    ]));
+  }
+
+  /**
+   * Whether a stored call still says what the change would do now (`fresh`: previewed just now).
+   * A call stored before cards kept details and a basis has only its line to compare; it passes
+   * when that is unchanged and there is nothing the line leaves out.
+   */
+  function sameCard_(fresh, stored) {
+    if (Array.isArray(stored.details)) return shownOf_(fresh) === shownOf_(stored);
+    var line = function (c) { return JSON.stringify(sorted_([LMS.toStr(c.text), plain_(c.before), plain_(c.after)])); };
+    return line(fresh) === line(stored) && !fresh.details.length;
+  }
+
+  /** The same value with every object's keys in order: a stored row comes back with its keys rearranged (jsonb). */
+  function sorted_(v) {
+    if (Array.isArray(v)) return v.map(sorted_);
+    if (!v || typeof v !== 'object') return v;
+    var out = {};
+    Object.keys(v).sort().forEach(function (k) { if (v[k] !== undefined) out[k] = sorted_(v[k]); });
+    return out;
   }
 
   /** Server-only: mark a pending proposal failed with the error shown to the teacher. */
@@ -435,8 +672,14 @@ LMS.createAgent = function (ctx) {
     return conv && LMS.toStr(conv.title).indexOf(LMS.MCP_MESSAGE_PREFIX) === 0 ? LMS.AGENT_SOURCE_MCP : LMS.AGENT_SOURCE_ASSISTANT;
   }
 
+  function needsReview_(p) {
+    return (Array.isArray(p.calls) ? p.calls : []).some(LMS.agentCallNeedsReview);
+  }
+
   /**
-   * Pending proposals, oldest first, with each call's label and text (no raw args).
+   * Pending proposals, oldest first, with each call's label, text and details (no raw args).
+   * review: a call holds a text the teacher has to open to read, so it is approved on its own.
+   * ai_text is the line for the AI (the connector's list_pending_proposals); details never go there.
    * source: only proposals from there (absent: all).
    */
   function listPendingProposals(source) {
@@ -452,15 +695,17 @@ LMS.createAgent = function (ctx) {
         title: conv ? LMS.toStr(conv.title) : '',
         created_at: p.created_at,
         calls: (Array.isArray(p.calls) ? p.calls : []).map(function (c) {
-          return { label: LMS.toStr(c.label), text: LMS.toStr(c.text) };
-        })
+          return { tool: LMS.toStr(c.tool), label: LMS.toStr(c.label), text: LMS.toStr(c.text), ai_text: LMS.agentChangeForAi(c), details: Array.isArray(c.details) ? c.details : [] };
+        }),
+        review: needsReview_(p),
+        card: cardOf_(p)
       };
     });
   }
 
   /**
    * Server-only: the given proposal ids that exist, oldest first, with their status
-   * ([{ proposal_id, status, created_at }]). Missing ids are left out.
+   * ([{ proposal_id, status, created_at, review }]). Missing ids are left out.
    */
   function getAgentProposalOrder(ids) {
     var want = {};
@@ -468,7 +713,7 @@ LMS.createAgent = function (ctx) {
     return table('AgentProposals').filter(function (p) {
       return want[LMS.toStr(p.proposal_id)];
     }).sort(byCreatedAt).map(function (p) {
-      return { proposal_id: p.proposal_id, status: p.status, created_at: p.created_at };
+      return { proposal_id: p.proposal_id, status: p.status, created_at: p.created_at, review: needsReview_(p) };
     });
   }
 
@@ -508,6 +753,7 @@ LMS.createAgent = function (ctx) {
     getAgentHistory: getAgentHistory,
     getAgentContext: getAgentContext,
     previewAgentAction: previewAgentAction,
+    runAgentActionOnScratch: runAgentActionOnScratch,
     reserveAgentTurn: reserveAgentTurn,
     releaseAgentTurn: releaseAgentTurn,
     consumeOAuthJti: consumeOAuthJti,

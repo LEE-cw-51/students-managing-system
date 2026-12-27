@@ -127,8 +127,14 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
           return MAKEUP_LABELS[k] + ': ' + (show(row[k]) || '없음') + ' → ' + (show(input[k]) || '없음');
         });
         if (!changes.length) throw new Error('바뀌는 내용이 없습니다.');
+        var details = MAKEUP_FIELDS.filter(function (k) {
+          return k !== 'class_id' && k !== 'student_id' && LMS.toStr(row[k]) !== LMS.toStr(input[k]);
+        }).map(function (k) {
+          return { label: MAKEUP_LABELS[k], before: LMS.toStr(row[k]), after: LMS.toStr(input[k]) };
+        });
         return {
           args: input,
+          details: details,
           target: { student_id: input.student_id, student_name: input.student_id ? LMS.agentStudentName(svc.table, input.student_id) : '', class_name: input.class_id ? LMS.agentClassName(svc.table, input.class_id) : '', date: input.makeup_date },
           before: LMS.toStr(row.makeup_date) + timeText(row) + ' (' + LMS.toStr(row.status) + ')',
           after: input.makeup_date + timeText(input) + ' (' + input.status + ')',

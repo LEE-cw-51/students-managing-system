@@ -220,6 +220,30 @@ describe('homework per textbook', () => {
     assert.deepEqual(api.getSessionHomework(DAY, cls.class_id).items.map((it) => it.book_id), [past, current]);
   });
 
+  it('a student’s own title keeps their item’s textbook when same-named class homework has that title too', () => {
+    const store = createMemoryStore({ today: TODAY });
+    const api = LMS.createService(store);
+    const cls = api.createClass({
+      class_name: 'A반', weekday: '화',
+      textbooks: [
+        { book_id: 'n1', name: 'A', from: '2026-09-01', to: '2026-11-30' },
+        { book_id: 'n2', name: 'A', from: '2026-12-01', to: '' }
+      ]
+    });
+    const [past, current] = cls.textbooks.map((b) => b.book_id);
+    const { student_id: sid } = api.createStudent({ name: '가' });
+    api.assignStudentToClass({ student_id: sid, class_id: cls.class_id, start_date: '2026-09-01' });
+    const day = { lesson_date: DAY, class_id: cls.class_id };
+    api.saveSessionHomework({ ...day, items: [h(past, '10쪽'), h(current, '10쪽')] });
+    const [own] = api.saveStudentHomeworkItems({ ...day, student_id: sid, items: [h(current, '10쪽')] }).items;
+    api.saveHomeworkChecks({ ...day, checks: [{ student_id: sid, item_id: own.item_id, status: 'B' }] });
+    for (const title of ['A: 10쪽', '10쪽']) {
+      const saved = api.saveStudentHomeworkItems({ ...day, student_id: sid, titles: [title] }).items;
+      assert.deepEqual(saved.map((it) => [it.item_id, it.book_id]), [[own.item_id, current]], title);
+    }
+    assert.equal(api.getSessionHomework(DAY, cls.class_id).checks.find((c) => c.item_id === own.item_id).status, 'B');
+  });
+
   it('update_lesson can change a textbook homework line without dropping its checks', () => {
     const t = setup();
     t.save(DAY, [h(B, '80쪽')]);

@@ -19,7 +19,7 @@ var ITEMS = {
   items: {
     type: 'object',
     properties: {
-      book_id: { type: 'string', description: '교재 ID (list_classes의 textbooks). 교재 외 숙제면 빈 값' },
+      book_id: { type: 'string', description: '교재 ID (list_classes의 textbooks. 한 학생의 개인 숙제면 get_student_profile의 textbooks에 있는 개별 교재도 됨). 교재 외 숙제면 빈 값' },
       text: { type: 'string', description: '숙제 내용. 예: 80~83쪽' }
     },
     required: ['book_id', 'text']
@@ -213,7 +213,7 @@ var actions = {
         var prev = item.item_id ? session.checks.filter(function (k) {
           return hwStr_(k.item_id) === hwStr_(item.item_id) && hwStr_(k.student_id) === hwStr_(student.student_id);
         })[0] : null;
-        lines.push(student.name + ' 「' + item.title + '」 ' + (prev ? prev.status : '미확인') + ' → ' + (status || '미확인'));
+        lines.push(student.name + ' 「' + item.title + '」 ' + (prev ? (LMS.isAbsentMark(prev.status) ? LMS.ABSENT_LABEL : prev.status) : '미확인') + ' → ' + (status || '미확인'));
         var out = { student_id: student.student_id, title: hwStr_(item.title), status: status };
         if (item.item_id) out.item_id = hwStr_(item.item_id);
         return out;

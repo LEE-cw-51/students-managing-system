@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import LMS from '../../../src/00_Core.js';
 import PageHeader from '@/components/ui/PageHeader';
 import Field from '@/components/ui/Field';
@@ -9,6 +8,7 @@ import Modal from '@/components/ui/Modal';
 import { Async } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
+import { useUnsavedGuard } from '@/components/ui/useUnsavedGuard';
 import { useBoot } from '@/components/shell/AppShell';
 import TwoFactorCard from '@/components/domain/account/TwoFactorCard';
 import { api, useApi } from '@/lib/client-api';
@@ -33,42 +33,6 @@ const PLACEHOLDERS = { ...LMS.DEFAULT_SETTINGS, academy_name: '학원' };
 const PREVIEW_NAME = '○○○';
 
 const value = (obj, key) => (obj && obj[key]) || '';
-
-function useUnsavedGuard(dirty) {
-  const router = useRouter();
-  const confirm = useConfirm();
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const onBeforeUnload = (e) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    const onClick = (e) => {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = e.target.closest && e.target.closest('a[href]');
-      const href = a ? a.getAttribute('href') || '' : '';
-      if (!a || a.target === '_blank' || a.hasAttribute('download') || !href || href.startsWith('#') || href.startsWith('tel:') || href.startsWith('mailto:')) return;
-      const url = new URL(a.href, window.location.href);
-      if (url.origin !== window.location.origin) return;
-      e.preventDefault();
-      e.stopPropagation();
-      confirm({
-        title: '저장하지 않은 설정',
-        message: '설정 저장을 누르지 않은 변경이 있습니다. 이 화면을 떠날까요?',
-        confirmLabel: '저장하지 않고 떠나기',
-        danger: true
-      }).then((ok) => {
-        if (ok) router.push(url.pathname + url.search + url.hash);
-      });
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    document.addEventListener('click', onClick, true);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      document.removeEventListener('click', onClick, true);
-    };
-  }, [dirty, confirm, router]);
-}
 
 function HelpRow({ text, label, children }) {
   const id = useId();
@@ -157,7 +121,7 @@ function PromotionModal({ onClose, onDone }) {
 
 const stamp = (v) => String(v || '').slice(0, 16).replace('T', ' ');
 
-function McpConnections({ tokenVersion }) {
+function McpConnections({ tokenVersion, owner }) {
   const toast = useToast();
   const confirm = useConfirm();
   const state = useApi(() => api('listMcpConnections'), [tokenVersion]);
@@ -198,7 +162,7 @@ function McpConnections({ tokenVersion }) {
                       <td>{stamp(c.created_at)}</td>
                       <td>{stamp(c.last_used_at)}</td>
                       <td className="num">
-                        <button type="button" className="btn secondary sm" disabled={busyId === c.grant_id} onClick={() => revoke(c)}>
+                        <button type="button" className="btn secondary sm" disabled={!owner || busyId === c.grant_id} onClick={() => revoke(c)}>
                           {busyId === c.grant_id ? '처리 중…' : '끊기'}
                         </button>
                       </td>
@@ -214,7 +178,7 @@ function McpConnections({ tokenVersion }) {
   );
 }
 
-function McpConnectorCard({ form, set, changed, tokenVersion, onDisconnected }) {
+function McpConnectorCard({ form, set, changed, tokenVersion, onDisconnected, owner }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [url, setUrl] = useState('');
@@ -232,9 +196,7 @@ function McpConnectorCard({ form, set, changed, tokenVersion, onDisconnected }) 
     if (!ok) return;
     setBusy(true);
     try {
-      const current = Number(tokenVersion);
-      const next = Number.isInteger(current) && current >= 0 ? current + 1 : 1;
-      await api('saveSettings', { mcp_token_version: String(next) });
+      await api('disconnectAllMcpConnections');
       toast('Claude 연결을 끊었습니다.');
       onDisconnected();
     } catch (e) {
@@ -250,7 +212,7 @@ function McpConnectorCard({ form, set, changed, tokenVersion, onDisconnected }) 
       <div className="stack-sm">
         <Field label="쓰기 권한" hint={mode.hint}>
           {(id) => (
-            <select id={id} value={mode.value} onChange={set('mcp_write_mode')}>
+            <select id={id} value={mode.value} onChange={set('mcp_write_mode')} disabled={!owner}>
               {MCP_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             </select>
           )}
@@ -263,17 +225,17 @@ function McpConnectorCard({ form, set, changed, tokenVersion, onDisconnected }) 
             </div>
           )}
         </Field>
-        <McpConnections tokenVersion={tokenVersion} />
+        <McpConnections tokenVersion={tokenVersion} owner={owner} />
         <div className="st-promote">
           <span className="st-hint" style={{ margin: 0, flex: '1 1 260px' }}>연결 끊기는 지금까지 발급된 Claude 접근 권한을 모두 무효로 만듭니다. 설정 저장과 별개로 바로 적용됩니다.</span>
-          <button type="button" className="btn secondary" disabled={busy} onClick={disconnect}>{busy ? '처리 중…' : '연결 끊기…'}</button>
+          <button type="button" className="btn secondary" disabled={!owner || busy} onClick={disconnect}>{busy ? '처리 중…' : '연결 끊기…'}</button>
         </div>
       </div>
     </section>
   );
 }
 
-function RealNameAiCard({ form, setForm, changed }) {
+function RealNameAiCard({ form, setForm, changed, owner }) {
   const on = LMS.realNameAiOn(form.real_name_ai);
   return (
     <section className="card">
@@ -282,7 +244,7 @@ function RealNameAiCard({ form, setForm, changed }) {
       <Field label="실명 AI 전송" hint={on ? '켜짐: 학생 실명·학교·상담 내용이 외부 AI로 전송됩니다. 저장할 때 한 번 더 확인합니다.' : '꺼짐(기본): 별칭만 전송합니다.'}>
         {(id) => (
           <label className="cluster">
-            <input id={id} type="checkbox" checked={on}
+            <input id={id} type="checkbox" checked={on} disabled={!owner}
               onChange={(e) => setForm((f) => ({ ...f, real_name_ai: e.target.checked ? REAL_NAME_AI_ON : 'off' }))} />
             <span>학생 실명을 AI에 보냅니다</span>
           </label>
@@ -294,6 +256,9 @@ function RealNameAiCard({ form, setForm, changed }) {
 
 export default function SettingsPage() {
   const boot = useBoot();
+  // Saving settings and cutting the connector off are the owner's (docs/adr/0003-workspace-roles.md);
+  // the server refuses anyone else, so a member sees the values without controls that would fail.
+  const owner = !!boot.owner;
   const toast = useToast();
   const confirm = useConfirm();
   const [saved, setSaved] = useState(boot.settings || {});
@@ -317,7 +282,10 @@ export default function SettingsPage() {
   const isChanged = (id) => changed.some((s) => s.id === id);
   const dirty = changed.length > 0;
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  useUnsavedGuard(dirty && !saving);
+  useUnsavedGuard(dirty && !saving, {
+    title: '저장하지 않은 설정',
+    message: '설정 저장을 누르지 않은 변경이 있습니다. 이 화면을 떠날까요?'
+  });
 
   const save = async () => {
     if (LMS.realNameAiOn(form.real_name_ai) && !LMS.realNameAiOn(saved.real_name_ai)) {
@@ -357,7 +325,7 @@ export default function SettingsPage() {
 
   const input = (key, label, props = {}) => (
     <Field key={key} label={label}>
-      {(id) => <input id={id} value={value(form, key)} placeholder={PLACEHOLDERS[key] || ''} onChange={set(key)} {...props} />}
+      {(id) => <input id={id} value={value(form, key)} placeholder={PLACEHOLDERS[key] || ''} onChange={set(key)} disabled={!owner} {...props} />}
     </Field>
   );
 
@@ -365,6 +333,9 @@ export default function SettingsPage() {
     <div className="settings-page">
       <PageHeader title="설정" sub="보고서·PDF에 들어가는 정보" />
       <div className="stack">
+        {owner ? null : (
+          <div className="notice-bar" role="note">설정 저장과 Claude 연결 끊기는 작업공간 소유자만 할 수 있습니다. 이 화면의 값은 볼 수만 있습니다.</div>
+        )}
         <div className="settings-group">
           <h2 className="settings-group-title">학원 · 보고서</h2>
           <section className="card">
@@ -384,7 +355,7 @@ export default function SettingsPage() {
               <div className="st-report-fields">
                 {input('report_greeting', '인사말')}
                 <Field label="맺음말" hint="비우면 기본 문구가 들어갑니다.">
-                  {(id) => <textarea id={id} rows={3} value={value(form, 'report_closing')} placeholder={PLACEHOLDERS.report_closing} onChange={set('report_closing')} />}
+                  {(id) => <textarea id={id} rows={3} value={value(form, 'report_closing')} placeholder={PLACEHOLDERS.report_closing} onChange={set('report_closing')} disabled={!owner} />}
                 </Field>
               </div>
               <ReportPreview form={form} date={boot.today} />
@@ -418,8 +389,8 @@ export default function SettingsPage() {
         <div className="settings-group">
           <h2 className="settings-group-title">Claude · MCP · AI 연동</h2>
           <McpConnectorCard form={form} set={set} changed={isChanged('mcp')}
-            tokenVersion={saved.mcp_token_version} onDisconnected={() => boot.refresh()} />
-          <RealNameAiCard form={form} setForm={setForm} changed={isChanged('ai')} />
+            tokenVersion={saved.mcp_token_version} onDisconnected={() => boot.refresh()} owner={owner} />
+          <RealNameAiCard form={form} setForm={setForm} changed={isChanged('ai')} owner={owner} />
         </div>
 
         <div className="settings-group">

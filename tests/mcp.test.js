@@ -189,8 +189,13 @@ describe('mcp tool surfaces', () => {
     const names = mcpTools().map((t) => t.name);
     assert.deepEqual(names.filter((n) => /setting/.test(n)), ['get_settings']);
     assert.ok(!LMS.agentActions.list().some((a) => /setting/i.test(a.name)));
-    const { api, run } = setup();
-    api.saveSettings({ mcp_token_version: '7', allowed_emails: 'a@b.c', academy_name: '테스트 학원' });
+    const { api, run, store } = setup();
+    api.saveSettings({ academy_name: '테스트 학원' });
+    api.disconnectAllMcpConnections();
+    // allowed_emails is not a key the settings screen saves: put it there as old data has it.
+    store.writeTable('Settings', LMS.settingsToRows({ ...LMS.createService(store).getSettings(), allowed_emails: 'a@b.c' }));
+    assert.equal(LMS.createService(store).getSettings().mcp_token_version, '1');
+    assert.equal(LMS.createService(store).getSettings().allowed_emails, 'a@b.c');
     const out = parse(await handleToolCall('get_settings', {}, { run, mode: 'proposal' }));
     assert.equal(out.academy_name, '테스트 학원');
     assert.equal('mcp_token_version' in out, false);
@@ -201,7 +206,7 @@ describe('mcp tool surfaces', () => {
     const openAi = toolDefinitions().map((d) => d.function.name);
     const anthropic = anthropicToolDefinitions().map((d) => d.name);
     const assistant = assistantTools().map((t) => t.name);
-    assert.equal(assistant.length, 16);
+    assert.equal(assistant.length, 18);
     assert.deepEqual(openAi, assistant);
     assert.deepEqual(anthropic, assistant);
     MCP_ONLY.forEach((n) => {
@@ -273,6 +278,21 @@ describe('mcp tool calls', () => {
     assert.equal(real.students[0].name, '홍길동');
     const realNotes = parse(await handleToolCall('get_counseling_notes', { student_id: hong.student_id }, { run, mode: 'read_only' }));
     assert.ok(JSON.stringify(realNotes).includes('아버지 사업'));
+  });
+
+  it('with real_name_ai off, an alias Claude writes back is saved as the real name', async () => {
+    const { store, run, hong } = setup();
+    const ref = parse(await handleToolCall('search_students', { query: '길동' }, { run, mode: 'read_only' })).students[0].name;
+    assert.match(ref, /^S\d+$/);
+    const res = parse(await handleToolCall('create_task', {
+      due_date: '2026-09-20', kind: 'admin', title: `${ref} 어머니께 교재 안내`, student_id: hong.student_id
+    }, { run, mode: 'proposal' }));
+    assert.match(res.status, /승인 대기/);
+    const stored = JSON.stringify(store.readTable('AgentProposals'));
+    assert.ok(stored.includes('홍길동 어머니께 교재 안내'), stored);
+    assert.ok(!stored.includes(`${ref} 어머니께`), stored);
+    // What goes back to Claude is still the alias.
+    assert.ok(!JSON.stringify(res).includes('홍길동'), JSON.stringify(res));
   });
 
   it('returns errors as readable tool results', async () => {
@@ -536,7 +556,7 @@ describe('/api/mcp route', () => {
     assert.deepEqual(second.result.tools.map((t) => t.name), [...READ_NAMES, ...WRITE_NAMES]);
     assert.equal((await GET(new Request('https://lms.test/api/mcp', { headers: auth }))).status, 405);
 
-    await withService(DEFAULT_WORKSPACE_ID, (api) => api.saveSettings({ mcp_token_version: '1' }));
+    await withService(DEFAULT_WORKSPACE_ID, (api) => api.disconnectAllMcpConnections());
     assertUnauthorized(await POST(rpc(LIST, auth)));
   });
 
@@ -572,6 +592,32 @@ describe('/api/mcp route', () => {
     const verified = await verifyAccessToken(teacherAuth.Authorization.slice('Bearer '.length));
     assert.equal(verified.user.email, 'teacher@test.local');
     assert.equal(await tokenRunner(verified)((api) => api.listPendingProposals().length), 1);
+  });
+
+  it('records what Claude read through the connector under the person who connected it', async () => {
+    const { POST } = await routeP;
+    const { listAuditLogs } = require('../lib/store.js');
+    const made = await withService(teacher.wid, (api) => api.createStudent({
+      name: '열람기록학생', grade: '중2', parent_phone: '010-0000-0000', enrollment_date: '2026-03-01', status: '재원'
+    }));
+    const auth = { Authorization: `Bearer ${await accessToken(teacher)}`, 'x-forwarded-for': '203.0.113.7' };
+    const viewsOf = async () => (await listAuditLogs(teacher.wid)).filter((r) => r.action === 'student.view' && r.target === made.student_id);
+    assert.equal((await viewsOf()).length, 0);
+
+    for (const [tool, expected, more] of [['get_student_profile', 1], ['get_student_lessons', 2], ['get_scores', 3], ['get_monthly_stats', 4, { month: '2026-09' }]]) {
+      const res = await (await POST(rpc(callTool(tool, { student_id: made.student_id, ...more }), auth))).json();
+      assert.equal(res.result.isError, undefined, `${tool}: ${res.result.content[0].text}`);
+      const views = await viewsOf();
+      assert.equal(views.length, expected, tool);
+      assert.equal(views[0].actor_id, teacher.uid, tool);
+    }
+    // A list of students is not a view of one of them.
+    await POST(rpc(callTool('search_students', { query: '열람기록' }), auth));
+    assert.equal((await viewsOf()).length, 4);
+    // The other workspace's log has nothing of it, and no row carries the name.
+    const all = await listAuditLogs(teacher.wid);
+    assert.ok(!JSON.stringify(all).includes('열람기록학생'));
+    assert.ok(!(await listAuditLogs(DEFAULT_WORKSPACE_ID)).some((r) => r.target === made.student_id));
   });
 
   it('refuses the token of a disabled user', async () => {

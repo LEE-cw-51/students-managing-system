@@ -10,7 +10,7 @@ if (typeof module !== 'undefined' && module.exports && typeof require === 'funct
 }
 
 /**
- * ctx: table, saveTable, now, nextIds, requireStudent, assignments, today().
+ * ctx: table, saveTable, now, nextIds, requireStudent, assignments, today(), sessionSync (renamed own books).
  * Callers run commands inside the service transaction.
  */
 LMS.createStudents = function (ctx) {
@@ -37,7 +37,13 @@ LMS.createStudents = function (ctx) {
     var current = history.filter(function (h) { return attendingIds[LMS.toStr(h.id)]; });
     return Object.assign({}, student, {
       current_classes: current,
-      class_history: history
+      class_history: history,
+      textbooks: LMS.studentTextbooks(student).map(function (b) {
+        var cls = b.class_id ? LMS.findById(classes, 'class_id', b.class_id) : null;
+        return Object.assign({}, b, { class_name: b.class_id ? (cls ? cls.class_name : b.class_id) : '' });
+      }),
+      curriculum: LMS.studentCurriculum(student),
+      class_books_too: LMS.studentBooksWithClass(student) ? 'Y' : ''
     });
   }
 
@@ -181,6 +187,72 @@ LMS.createStudents = function (ctx) {
     return { updated_count: updated.length, updated: updated, skipped: preview.skipped };
   }
 
+  /**
+   * Save a student's own textbooks (개별 교재) and their units: { student_id, textbooks, curriculum?,
+   * class_books_too? }. textbooks is the full list ([{ book_id, class_id, name, from, to }], class_id ''
+   * = every class); units left out keep the stored ones of the books still listed. A renamed book shows
+   * its new name in the student's homework and lesson progress.
+   */
+  function saveStudentTextbooks(data) {
+    data = data || {};
+    var rows = table('Students');
+    var row = LMS.findById(rows, 'student_id', LMS.toStr(data.student_id));
+    if (!row) throw new Error('학생 정보를 찾을 수 없습니다.');
+    if (!Array.isArray(data.textbooks)) throw new Error('개별 교재 목록(textbooks)을 넣어 주세요.');
+    var classIds = table('Classes').map(function (c) { return LMS.toStr(c.class_id); });
+    var before = LMS.studentTextbooks(row);
+    var next = LMS.normalizeStudentTextbooks({
+      textbooks: data.textbooks,
+      curriculum: Array.isArray(data.curriculum) ? data.curriculum : LMS.studentCurriculum(row)
+    }, row, function () { return ctx.nextIds(LMS.PREFIX.textbook, 1)[0]; },
+    function () { return ctx.nextIds(LMS.PREFIX.unit, 1)[0]; }, classIds);
+    row.textbooks = next.textbooks;
+    row.curriculum = next.curriculum;
+    if (data.class_books_too !== undefined) {
+      row.class_books_too = data.class_books_too === true || LMS.toStr(data.class_books_too) === 'Y' ? 'Y' : '';
+    }
+    row.updated_at = ctx.now();
+    saveTable('Students', rows);
+    var names = LMS.renamedTextbooks(before, next.textbooks);
+    if (Object.keys(names).length) renameOwnBooks_(row.student_id, names);
+    return enrichStudent(row);
+  }
+
+  /** Renamed own books ({ book_id: name }): the student's homework lines and lesson progress follow. */
+  function renameOwnBooks_(studentId, names) {
+    var days = {};
+    var items = table('HomeworkItems').map(function (it) {
+      var book = LMS.homeworkItemBook(it);
+      var name = names[book.book_id];
+      if (LMS.toStr(it.student_id) !== studentId || !name || name === book.book_name) return it;
+      days[LMS.sessionKey(it.lesson_date, it.class_id)] = { date: LMS.toStr(it.lesson_date), classId: LMS.toStr(it.class_id) };
+      return Object.assign({}, it, { book_name: name, title: LMS.homeworkTitle(name, book.text), updated_at: ctx.now() });
+    });
+    if (Object.keys(days).length) saveTable('HomeworkItems', items);
+    var lessons = table('Lessons').map(function (l) {
+      var own = LMS.bookProgressList(l.own_book_progress);
+      if (LMS.toStr(l.student_id) !== studentId || !own.some(function (p) { return names[p.book_id] && names[p.book_id] !== p.name; })) return l;
+      var renamed = own.map(function (p) { return Object.assign({}, p, { name: names[p.book_id] || p.name }); });
+      var out = Object.assign({}, l, { own_book_progress: renamed, updated_at: ctx.now() });
+      if (LMS.toStr(l.progress_own) === 'Y') {
+        out.progress = LMS.bookProgressText(renamed);
+        out.book_progress = renamed;
+      } else {
+        var classList = LMS.bookProgressList(l.book_progress).filter(function (p) {
+          return !own.some(function (o) { return o.book_id === p.book_id; });
+        });
+        var shown = LMS.withOwnBookProgress(LMS.classPartOfProgress(l, own), classList, renamed);
+        out.progress = shown.progress;
+        out.book_progress = shown.book_progress;
+      }
+      return out;
+    });
+    saveTable('Lessons', lessons);
+    if (ctx.sessionSync) {
+      Object.keys(days).forEach(function (k) { ctx.sessionSync.afterHomeworkChanged(days[k].date, days[k].classId); });
+    }
+  }
+
   function getStudentClasses(studentId) {
     ctx.requireStudent(studentId);
     return enrichStudent(ctx.requireStudent(studentId)).class_history;
@@ -207,7 +279,8 @@ LMS.createStudents = function (ctx) {
     previewGradePromotion: previewGradePromotion,
     promoteGrades: promoteGrades,
     getStudentClasses: getStudentClasses,
-    setStudentsStatus: setStudentsStatus
+    setStudentsStatus: setStudentsStatus,
+    saveStudentTextbooks: saveStudentTextbooks
   };
 };
 

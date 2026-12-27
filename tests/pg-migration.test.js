@@ -145,7 +145,8 @@ describe('accounts rollout on Postgres', { skip: !BASE_URL && 'TEST_DATABASE_URL
   it('step 1: existing rows land in the default workspace and both versions can save', async () => {
     const sql = await freshDb();
     await run(sql, EXPAND);
-    const rows = await sql`select workspace_id, name from lms.kv order by name`;
+    // Byte order, whatever the server's locale: en_US (the postgres image's default) puts _Meta first.
+    const rows = await sql`select workspace_id, name from lms.kv order by name collate "C"`;
     assert.deepEqual(rows.map((r) => [r.workspace_id, r.name]), [[DEFAULT_ID, 'Students'], [DEFAULT_ID, '_Meta']]);
     const seen = await bothCodesWork(sql, 'a');
     assert.deepEqual(seen._Meta, [{ key: 'schema_version', value: 7 }]);

@@ -204,8 +204,8 @@ describe('숙제 완료율 across screens', () => {
     assert.equal(row.average, 100);
     assert.equal(row.checked, true);
     assert.deepEqual(row.cells[s.student_id], {
-      done: 1, total: 2, checked: 1, missing: [], replace_class: false, letter: 'A', tone: 'ok',
-      grades: [{ title: 'p1', grade: 'A', tone: 'ok' }, { title: 'p2', grade: '', tone: 'muted' }]
+      done: 1, total: 2, checked: 1, absent: 0, missing: [], replace_class: false, letter: 'A', tone: 'ok',
+      grades: [{ title: 'p1', grade: 'A', tone: 'ok', absent: false }, { title: 'p2', grade: '', tone: 'muted', absent: false }]
     });
     assert.equal(api.getClassOverview(a.class_id).month.homework_rate, 100);
     assert.equal(trendRate(api, a.class_id), 100);

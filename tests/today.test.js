@@ -336,7 +336,9 @@ describe('saveTodaySession', () => {
     assert.equal(lessonFirst.progress, '11. 피타고라스 정리');
     const priorItemId = after.prior_homework.items[0].item_id;
     assert.equal(after.prior_homework.checks_by_student[second][priorItemId], 'B');
-    assert.equal(after.prior_homework.checks_by_student[first][priorItemId], 'A');
+    // first was 결석 today: the A sent for them is not a grade, on the check or on the lesson.
+    assert.equal(after.prior_homework.checks_by_student[first][priorItemId], '');
+    assert.equal(lessonFirst.assignment_completion, 'ABSENT');
   });
 });
 

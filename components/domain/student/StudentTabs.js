@@ -13,6 +13,7 @@ import { addDays, dateRange, formatDate, percent, points as pointsLabel, relativ
 import RangePicker, { RANGES } from '@/components/ui/RangePicker';
 import Field from '@/components/ui/Field';
 import ClassChangeDialog, { openRegularClasses } from './ClassChangeDialog';
+import StudentTextbooksCard from './StudentTextbooks';
 import { CopyButton, QuickCounsel } from './CounselingTab';
 
 /** Add a regular class to the student (추가 수강, or the first class for a 미배정 student). */
@@ -312,7 +313,10 @@ export function OverviewTab({ data, onChanged }) {
         </section>
       </div>
       <div className="cols-2">
-        <ClassCard data={data} onChanged={onChanged} />
+        <div className="stack">
+          <ClassCard data={data} onChanged={onChanged} />
+          <StudentTextbooksCard data={data} onChanged={onChanged} />
+        </div>
         <section className="card">
           <h2>기본 정보</h2>
           <dl className="dl">
@@ -459,7 +463,7 @@ export function LessonsTab({ studentId, today }) {
                         <td data-label="반">{classNames[l.class_id] || l.class_id}</td>
                         <td data-label="출결"><AttendanceSwitch lessonId={l.lesson_id} value={l.attendance === '결석' ? '결석' : '출석'} onSaved={reloadAll} /></td>
                         <td data-label="테스트">{l.test_status === '실시' ? <>{score(l.test_score)}/{l.test_max_score} <span className="muted">({l.class_test_average ? l.class_test_average.test_average_display : '-'})</span></> : <span className="muted">-</span>}{l.test_scope ? <div className="muted prewrap">범위: {l.test_scope}</div> : null}</td>
-                        <td data-label="과제" className="center">{l.assignment_completion || '-'}</td>
+                        <td data-label="과제" className="center">{LMS.isAbsentMark(l.assignment_completion) ? <span className="muted">결석</span> : (l.assignment_completion || '-')}</td>
                         <td data-label="집중도" className="center">{CONC[l.concentration] || l.concentration || '-'}</td>
                         <td data-label="진도 · 특이사항">
                           <span className="muted">{l.progress}</span>
@@ -491,7 +495,7 @@ export function HomeworkTab({ studentId }) {
   const [savingId, setSavingId] = useState('');
 
   const setStatus = async (row, item, status) => {
-    if (!item.item_id || status === item.status || (status === '' && item.status === '미확인')) return;
+    if (!item.item_id || status === item.status || (status === '' && !LMS.homeworkGrade(item.status))) return;
     setSavingId(item.item_id);
     try {
       await api('saveHomeworkChecks', {
@@ -547,11 +551,11 @@ export function HomeworkTab({ studentId }) {
                                   <select
                                     className="grade-select"
                                     aria-label={`${it.title} 이행 등급`}
-                                    value={it.status === '미확인' ? '' : it.status}
+                                    value={LMS.homeworkGrade(it.status)}
                                     disabled={busy || !it.item_id}
                                     onChange={(e) => setStatus(row, it, e.target.value)}
                                   >
-                                    <option value="">미입력</option>
+                                    <option value="">{LMS.isAbsentMark(it.status) ? '결석' : '미입력'}</option>
                                     {LMS.ASSIGNMENT.map((g) => <option key={g} value={g}>{g}</option>)}
                                   </select>
                                 </label>

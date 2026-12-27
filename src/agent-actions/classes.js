@@ -61,9 +61,9 @@ function clsRow_(svc, id) {
   return c;
 }
 
-function clsPick_(args) {
+function clsPick_(args, keys) {
   var out = {};
-  CLS_FIELDS_.forEach(function (k) {
+  (keys || CLS_FIELDS_).forEach(function (k) {
     if (args[k] !== undefined && args[k] !== null) out[k] = clsStr_(args[k]);
   });
   return out;
@@ -148,7 +148,8 @@ var actions = {
     parameters: { type: 'object', properties: Object.assign({}, CLASS_PARAMS), required: ['class_name', 'weekday', 'start_time', 'end_time'] },
     preview: function (svc, args) {
       args = args || {};
-      var fields = clsPick_(args);
+      // Only what the tool offers: a field outside its parameters would be saved without the card naming it.
+      var fields = clsPick_(args, CLS_FIELDS_.filter(function (k) { return Object.prototype.hasOwnProperty.call(CLASS_PARAMS, k); }));
       fields.class_type = '정규';
       fields.status = '운영';
       var input = LMS.validateClassInput(fields, false);
@@ -212,12 +213,14 @@ var actions = {
       var schedule = clsNextSchedule_(cls, args);
       var input = LMS.validateClassInput(clsMerged_(cls, changes, schedule), true);
       var diff = [];
+      var details = [];
       var out = { class_id: cls.class_id };
       CLS_FIELDS_.forEach(function (k) {
         if (changes[k] === undefined || CLS_SCHEDULE_FIELDS_.indexOf(k) !== -1) return;
         var next = clsStr_(input[k]);
         if (clsStr_(cls[k]) === next) return;
         out[k] = next;
+        details.push({ label: CLS_FIELD_LABELS_[k], before: clsStr_(cls[k]), after: next });
         diff.push(CLS_FIELD_LABELS_[k] + ' ' + (clsShort_(cls[k]) || '없음') + ' → ' + (clsShort_(next) || '없음'));
       });
       var prevSchedule = LMS.classSchedule(cls);
@@ -251,7 +254,8 @@ var actions = {
         target: { class_id: cls.class_id, class_name: clsStr_(cls.class_name) },
         before: diff.join(', '),
         after: '',
-        text: '반 「' + cls.class_name + '」 정보 수정: ' + diff.join(', ')
+        text: '반 「' + cls.class_name + '」 정보 수정: ' + diff.join(', '),
+        details: details
       };
     },
     run: function (svc, args) {

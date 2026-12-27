@@ -31,7 +31,7 @@ export async function POST(req) {
   if (!auth) return unauthorizedResponse(req);
   const p = auth.payload;
   return handleMcpRequest(req, {
-    run: tokenRunner(p),
+    run: tokenRunner(p, req),
     audit: { wid: p.wid, uid: p.uid },
     authInfo: { token: auth.token, clientId: String(p.client_id || p.cid || ''), scopes: [], expiresAt: typeof p.exp === 'number' ? p.exp : undefined }
   });

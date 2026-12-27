@@ -28,17 +28,32 @@ var OLD_AUTO_GRADES = [
 ];
 
 /**
- * ctx: table, saveTable, nextIds, checkedStatuses(lesson) → letters of the homework checked at it.
+ * ctx: table, saveTable, nextIds, checkedStatuses(lesson) → letters of the homework checked at it,
+ * syncAbsences(entries) → homework checks follow lesson attendance.
  * Callers run commands inside the service transaction.
  */
+/** Schema version recorded in a workspace's _Meta rows (1 when none is recorded). */
+LMS.schemaVersionOf = function (metaRows) {
+  var row = LMS.findById(metaRows || [], 'prefix', LMS.SCHEMA_META_KEY);
+  var v = row ? parseInt(row.next_seq, 10) : 1;
+  return isFinite(v) ? v : 1;
+};
+
+/**
+ * What the teacher reads when this code is older than the stored data: a newer release already
+ * changed the data's shape, so this release may show it but must not save into it.
+ */
+LMS.schemaAheadMessage = function (stored) {
+  return '이 데이터는 더 새 버전의 앱에서 저장한 것입니다(데이터 v' + stored + ', 지금 앱 v' + LMS.SCHEMA_VERSION + '). ' +
+    '지금 열린 버전에서는 볼 수만 있고 저장할 수 없습니다. 잠시 뒤 새로고침해 주세요.';
+};
+
 LMS.createSchema = function (ctx) {
   var table = ctx.table;
   var saveTable = ctx.saveTable;
 
   function schemaVersion_() {
-    var row = LMS.findById(table('_Meta'), 'prefix', LMS.SCHEMA_META_KEY);
-    var v = row ? parseInt(row.next_seq, 10) : 1;
-    return isFinite(v) ? v : 1;
+    return LMS.schemaVersionOf(table('_Meta'));
   }
 
   /** v7: homework checks store letters. 완료 → A, 미완료 → F (v10 turns F into C). Safe to re-run. */
@@ -140,9 +155,33 @@ LMS.createSchema = function (ctx) {
     }));
   }
 
+  /**
+   * v11: a 결석 day carries the 결석 mark instead of a grade, on the lesson and on the homework checks
+   * it would have graded (they used to be saved as the default A). The old values stay in
+   * assignment_before_absent / status_before_absent. Safe to re-run.
+   */
+  function migrateToV11_() {
+    var absent = [];
+    var changed = false;
+    var lessons = table('Lessons').map(function (l) {
+      if (LMS.toStr(l.attendance) !== '결석') return l;
+      absent.push({ lesson: l, wasAbsent: false });
+      if (LMS.isAbsentMark(l.assignment_completion)) return l;
+      changed = true;
+      var out = Object.assign({}, l, { assignment_completion: LMS.ABSENT_MARK });
+      var old = LMS.assignmentCode(l.assignment_completion);
+      if (old) out.assignment_before_absent = old;
+      return out;
+    });
+    if (changed) saveTable('Lessons', lessons);
+    if (absent.length) ctx.syncAbsences(absent);
+  }
+
   /** Bring stored tables up to LMS.SCHEMA_VERSION. Returns true when anything ran. */
   function ensureSchema() {
     var version = schemaVersion_();
+    // Newer data than this code (a rollback, or an old instance still up during a deploy) is left as it
+    // is: the version is never lowered, and saveTable refuses to write into it.
     if (version >= LMS.SCHEMA_VERSION) return false;
     // Steps up to v6 were removed once every live database had passed them. Data older than v6 must
     // first be opened with a release that still has them; an empty database starts at the current version.
@@ -153,6 +192,7 @@ LMS.createSchema = function (ctx) {
     if (version < 8) migrateToV8_();
     if (version < 9) migrateToV9_();
     if (version < 10) migrateToV10_();
+    if (version < 11) migrateToV11_();
     var meta = table('_Meta');
     var row = LMS.findById(meta, 'prefix', LMS.SCHEMA_META_KEY);
     if (!row) {

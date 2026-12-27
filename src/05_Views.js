@@ -332,12 +332,14 @@ LMS.createViews = function (ctx) {
       roster.forEach(function (s) {
         var replace = replaceFlags[d + '|' + LMS.toStr(classId) + '|' + LMS.toStr(s.student_id)] || '';
         var effective = LMS.homeworkItemsForStudent(items, s.student_id, replace);
-        var cell = { done: 0, total: effective.length, checked: 0, missing: [], grades: [], letter: '', tone: 'muted', replace_class: !!replace };
+        var cell = { done: 0, total: effective.length, checked: 0, absent: 0, missing: [], grades: [], letter: '', tone: 'muted', replace_class: !!replace };
         var letters = [];
         effective.forEach(function (it) {
           var c = hw.checkByKey[LMS.toStr(it.item_id) + '|' + LMS.toStr(s.student_id)];
           var grade = c ? LMS.homeworkGrade(c.status) : '';
-          cell.grades.push({ title: it.title, grade: grade, tone: LMS.homeworkGradeTone(grade) });
+          var away = !!c && LMS.isAbsentMark(c.status);
+          if (away) cell.absent += 1;
+          cell.grades.push({ title: it.title, grade: away ? LMS.ABSENT_LABEL : grade, tone: LMS.homeworkGradeTone(grade), absent: away });
           if (!grade) return;
           cell.checked += 1;
           letters.push(grade);
@@ -555,6 +557,7 @@ LMS.createViews = function (ctx) {
         source_class_name: source ? source.class_name : '',
         active: active,
         removable: ctx.relRemovable ? ctx.relRemovable(r) : false,
+        own_textbooks: LMS.studentBooksOn(s, classId, today).map(function (b) { return b.name; }),
         other_classes: activeRels_(r.student_id, today).filter(function (o) {
           return LMS.toStr(o.class_id) !== LMS.toStr(classId);
         }).map(function (o) { return o.class_name; })
@@ -700,17 +703,45 @@ LMS.createViews = function (ctx) {
 
   // ----- Students -----
 
-  function studentHomeworkDates_(studentId, start, end) {
-    var items = table('HomeworkItems').filter(function (it) { return LMS.inRange(it.lesson_date, start, end); });
-    var checks = {};
-    table('HomeworkChecks').forEach(function (c) {
-      if (LMS.toStr(c.student_id) === LMS.toStr(studentId)) checks[LMS.toStr(c.item_id)] = c;
+  /**
+   * What badgesFor reads, grouped by student in one pass over each table. A screen that shows badges
+   * for many students builds this once; without it each student costs a scan of every table.
+   */
+  function badgeIndex_() {
+    var today = store.today();
+    var start = LMS.addDays(today, -60);
+    var itemsById = {};
+    table('HomeworkItems').forEach(function (it, order) {
+      if (LMS.inRange(it.lesson_date, start, today)) itemsById[LMS.toStr(it.item_id)] = { row: it, order: order };
     });
+    var index = { lessons: {}, checks: {}, lastCounsel: {} };
+    table('Lessons').forEach(function (l) {
+      var sid = LMS.toStr(l.student_id);
+      (index.lessons[sid] = index.lessons[sid] || []).push(l);
+    });
+    table('HomeworkChecks').forEach(function (c) {
+      var it = itemsById[LMS.toStr(c.item_id)];
+      if (!it) return;
+      var sid = LMS.toStr(c.student_id);
+      (index.checks[sid] = index.checks[sid] || []).push({ item: it.row, order: it.order, check: c });
+    });
+    table('CounselingNotes').forEach(function (n) {
+      var sid = LMS.toStr(n.student_id);
+      var date = LMS.toStr(n.counsel_date);
+      if (!index.lastCounsel[sid] || date > index.lastCounsel[sid]) index.lastCounsel[sid] = date;
+    });
+    return index;
+  }
+
+  /** Graded homework of one student per (date, class), from the checks badgeIndex_ grouped. */
+  function homeworkDates_(graded) {
     var byDate = {};
-    items.forEach(function (it) {
-      var c = checks[LMS.toStr(it.item_id)];
-      if (!c) return;
-      var grade = LMS.homeworkGrade(c.status);
+    // The last check of an item wins, as when the checks were keyed by item.
+    var byItem = {};
+    (graded || []).forEach(function (g) { byItem[LMS.toStr(g.item.item_id)] = g; });
+    Object.keys(byItem).map(function (id) { return byItem[id]; }).sort(function (a, b) { return a.order - b.order; }).forEach(function (g) {
+      var it = g.item;
+      var grade = LMS.homeworkGrade(g.check.status);
       if (!grade) return;
       var key = it.lesson_date + '|' + it.class_id;
       if (!byDate[key]) byDate[key] = { date: it.lesson_date, class_id: it.class_id, done: 0, total: 0 };
@@ -723,22 +754,16 @@ LMS.createViews = function (ctx) {
     });
   }
 
-  function lastCounselDate_(studentId) {
-    return table('CounselingNotes').filter(function (n) {
-      return LMS.toStr(n.student_id) === LMS.toStr(studentId);
-    }).map(function (n) { return LMS.toStr(n.counsel_date); }).sort().pop() || '';
-  }
-
-  function badgesFor(student, lessonsByStudent) {
+  function badgesFor(student, index) {
+    index = index || badgeIndex_();
     var today = store.today();
     var start = LMS.addDays(today, -60);
-    var lessons = (lessonsByStudent ? lessonsByStudent[student.student_id] : null) || table('Lessons').filter(function (l) {
-      return LMS.toStr(l.student_id) === LMS.toStr(student.student_id);
-    });
+    var sid = LMS.toStr(student.student_id);
+    var lessons = index.lessons[sid] || [];
     return LMS.studentBadges(lessons.filter(function (l) { return LMS.inRange(l.lesson_date, start, today); }), {
       today: today,
-      homeworkDates: studentHomeworkDates_(student.student_id, start, today),
-      lastCounselDate: lastCounselDate_(student.student_id),
+      homeworkDates: homeworkDates_(index.checks[sid]),
+      lastCounselDate: index.lastCounsel[sid] || '',
       enrollmentDate: student.enrollment_date
     });
   }
@@ -782,28 +807,29 @@ LMS.createViews = function (ctx) {
     return first ? LMS.toStr(first.start_date) : '';
   }
 
-  /** Student list with today's classes, badges, last lesson and the next school exam. */
+  /**
+   * Student list with today's classes, badges, last lesson and the next school exam.
+   * filter.skip_phones: query matches names and schools only.
+   */
   function getStudentList(filter) {
     filter = filter || {};
     var today = store.today();
     var q = LMS.toStr(filter.query).toLowerCase().replace(/\s+/g, '');
-    var lessonsByStudent = {};
-    table('Lessons').forEach(function (l) {
-      (lessonsByStudent[l.student_id] = lessonsByStudent[l.student_id] || []).push(l);
-    });
+    var badgeIndex = badgeIndex_();
+    var lessonsByStudent = badgeIndex.lessons;
     var nextExams = LMS.schoolExams.nextByKey(table('SchoolExams'), today, null);
     return table('Students').filter(function (s) {
       if (filter.status && LMS.toStr(s.status) !== filter.status) return false;
       if (filter.grade && LMS.toStr(s.grade) !== filter.grade) return false;
       if (q) {
-        var hay = (LMS.toStr(s.name) + LMS.toStr(s.school) + LMS.toStr(s.parent_phone) + LMS.toStr(s.student_phone)).toLowerCase().replace(/\s+/g, '');
+        var hay = (LMS.toStr(s.name) + LMS.toStr(s.school) + (filter.skip_phones ? '' : LMS.toStr(s.parent_phone) + LMS.toStr(s.student_phone))).toLowerCase().replace(/\s+/g, '');
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
     }).map(function (s) {
       var rels = activeRels_(s.student_id, today);
       var upcoming = upcomingRels_(s.student_id, today);
-      var lessons = lessonsByStudent[s.student_id] || [];
+      var lessons = lessonsByStudent[LMS.toStr(s.student_id)] || [];
       var last = lessons.map(function (l) { return LMS.toStr(l.lesson_date); }).filter(function (d) { return d <= today; }).sort().pop() || '';
       var key = LMS.schoolGroupKey(s.school, s.grade);
       return {
@@ -817,7 +843,7 @@ LMS.createViews = function (ctx) {
         upcoming: upcoming,
         unassigned: ctx.assignments.isUnassigned(s, today),
         last_lesson_date: last,
-        badges: LMS.toStr(s.status) === '재원' ? badgesFor(s, lessonsByStudent) : [],
+        badges: LMS.toStr(s.status) === '재원' ? badgesFor(s, badgeIndex) : [],
         next_exam: (key && nextExams[key]) || null
       };
     }).filter(function (row) {
@@ -890,7 +916,21 @@ LMS.createViews = function (ctx) {
       last_lesson_date: lessons.length ? lessons[0].lesson_date : '',
       counseling: counseling.slice(0, 2),
       last_counsel_date: counseling.length ? counseling[0].counsel_date : '',
-      open_tasks: tasks
+      open_tasks: tasks,
+      own_textbooks: ownTextbooksView_(s, classes, lessons)
+    };
+  }
+
+  /** A student's 개별 교재 for the student screen: books with their class name and last progress, and units. */
+  function ownTextbooksView_(student, classes, lessons) {
+    var last = LMS.lastOwnBookProgress(lessons);
+    return {
+      books: LMS.studentTextbooks(student).map(function (b) {
+        var c = b.class_id ? LMS.findById(classes, 'class_id', b.class_id) : null;
+        return Object.assign({}, b, { class_name: b.class_id ? (c ? c.class_name : '') : '', last: last[b.book_id] || null });
+      }),
+      units: LMS.studentCurriculum(student),
+      class_books_too: LMS.studentBooksWithClass(student) ? 'Y' : ''
     };
   }
 
@@ -1006,7 +1046,7 @@ LMS.createViews = function (ctx) {
         homework_replace_class: replace,
         items: effective.map(function (it) {
           var check = checks[LMS.toStr(it.item_id)];
-          var status = check ? (LMS.homeworkGrade(check.status) || '미확인') : '미확인';
+          var status = check ? (LMS.homeworkGrade(check.status) || (LMS.isAbsentMark(check.status) ? LMS.ABSENT_LABEL : '미확인')) : '미확인';
           return {
             item_id: LMS.toStr(it.item_id),
             book_id: LMS.toStr(it.book_id),
@@ -1014,7 +1054,7 @@ LMS.createViews = function (ctx) {
             sort_order: Number(it.sort_order || 0),
             scope: LMS.isClassHomeworkItem(it) ? 'class' : 'student',
             status: status,
-            tone: LMS.homeworkGradeTone(status === '미확인' ? '' : status)
+            tone: LMS.homeworkGradeTone(status)
           };
         })
       };
@@ -1025,7 +1065,7 @@ LMS.createViews = function (ctx) {
     var missing = [];
     rows.forEach(function (r) {
       r.items.forEach(function (it) {
-        if (it.status !== '미확인' && !LMS.isHomeworkDone(it.status)) {
+        if (LMS.homeworkGrade(it.status) && !LMS.isHomeworkDone(it.status)) {
           missing.push({ date: r.date, class_name: r.class_name, title: it.title });
         }
       });
@@ -1228,8 +1268,9 @@ LMS.createViews = function (ctx) {
     var active = activeStudents_();
     var flagged = [];
     if (date === today) {
+      var badgeIndex = badgeIndex_();
       active.forEach(function (s) {
-        var b = badgesFor(s).filter(function (x) { return x.tone !== 'muted'; });
+        var b = badgesFor(s, badgeIndex).filter(function (x) { return x.tone !== 'muted'; });
         if (b.length) flagged.push({ student_id: s.student_id, name: s.name, badges: b });
       });
     }
@@ -1495,6 +1536,16 @@ LMS.createViews = function (ctx) {
     return LMS.toStr(student.status) === '재원' ? badgesFor(student) : [];
   }
 
+  /** studentBadges for a list of students, reading the tables once: { student_id: badges }. */
+  function studentBadgesOf(students) {
+    var index = badgeIndex_();
+    var out = {};
+    (students || []).forEach(function (s) {
+      out[LMS.toStr(s.student_id)] = LMS.toStr(s.status) === '재원' ? badgesFor(s, index) : [];
+    });
+    return out;
+  }
+
   // Public bag surface vs server-only helpers (not spread onto createService).
   return {
     api: {
@@ -1524,6 +1575,7 @@ LMS.createViews = function (ctx) {
       getClassMembers: getClassMembers
     },
     studentBadges: studentBadges,
+    studentBadgesOf: studentBadgesOf,
     homeworkStats_: homeworkStats_
   };
 };

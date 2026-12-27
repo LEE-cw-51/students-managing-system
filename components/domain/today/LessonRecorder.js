@@ -1,19 +1,20 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import LMS from '../../../src/00_Core.js';
 import { Async, EmptyState } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
+import { useUnsavedGuard } from '@/components/ui/useUnsavedGuard';
 import Badges from '@/components/domain/Badges';
-import ClassProgressField, { initialProgress, progressPayload, progressText } from './ClassProgressField';
-import { HomeworkGroup, HomeworkSection, PersonalHomework, homeworkLines, homeworkPayload, distinctBookLabel, homeworkCheckLabel } from './HomeworkFields';
+import ClassProgressField from './ClassProgressField';
+import { HomeworkGroup, HomeworkSection, PersonalHomework, distinctBookLabel, homeworkCheckLabel } from './HomeworkFields';
 import DailyReportsModal from './DailyReportsModal';
 import CancelDayDialog from '@/components/domain/class/CancelDayDialog';
 import { api, useApi } from '@/lib/client-api';
 import { formatDate, relativeDay, shortDate, timeSpan } from '@/lib/format';
+import { anyPriorReady, homeworkPayload, initialForm, ownTested, personalBooks, priorItemsForStudent, progressText, savePayload } from '@/lib/lesson-form';
 
 const CONC = ['A', 'B', 'C', 'D'];
 const ASSIGN = LMS.ASSIGNMENT;
@@ -45,108 +46,42 @@ function toNumber(v) {
   return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
 }
 
-function priorItemsForStudent(prior, studentId) {
-  if (!prior) return [];
-  const personal = (prior.personal_items_by_student && prior.personal_items_by_student[studentId]) || [];
-  const classItems = (prior.items || []).filter((it) => it.item_id);
-  const replace = !!(prior.replace_by_student && prior.replace_by_student[studentId]);
-  const list = replace ? personal : classItems.concat(personal);
-  return list.filter((it) => it.item_id);
-}
-
-function anyPriorReady(d) {
-  const prior = d.prior_homework;
-  if (!prior) return false;
-  return d.students.some((s) => priorItemsForStudent(prior, s.student_id).length > 0);
-}
-
-/** Build the editable form state from getTodayClassSession. */
-function initialForm(d) {
-  const ses = d.session || {};
-  const anyTest = d.students.some((s) => s.lesson && s.lesson.test_status === '실시');
-  const prior = d.prior_homework;
-  const priorReady = anyPriorReady(d);
-  const todayPersonal = (d.today_homework && d.today_homework.personal_items_by_student) || {};
-  const todayReplace = (d.today_homework && d.today_homework.replace_by_student) || {};
-  return {
-    session: {
-      ...initialProgress(d),
-      content: ses.content || '',
-      test_on: !!(ses.test_title || ses.test_max_score || ses.test_scope || anyTest),
-      test_title: ses.test_title || '',
-      test_max_score: ses.test_max_score === null || ses.test_max_score === undefined ? '' : String(ses.test_max_score),
-      test_difficulty: ses.test_difficulty || '',
-      test_scope: ses.test_scope || '',
-      class_notice: ses.class_notice || d.class_notice || '',
-      memo: ses.memo || ''
-    },
-    // Nothing graded for this student yet → start every item at A. Other students' grades stay put.
-    checks: priorReady ? Object.fromEntries(d.students.map((s) => {
-      const items = priorItemsForStudent(prior, s.student_id);
-      const stored = (prior.checks_by_student && prior.checks_by_student[s.student_id]) || {};
-      const any = items.some((it) => stored[it.item_id]);
-      return [s.student_id, Object.fromEntries(items.map((it) => [it.item_id, any ? (stored[it.item_id] || '') : 'A']))];
-    })) : {},
-    homework: homeworkLines(d.today_homework && d.today_homework.items),
-    plan_done: d.daily_plan ? d.daily_plan.done_status || '' : '',
-    students: Object.fromEntries(d.students.map((s) => {
-      const l = s.lesson || {};
-      return [s.student_id, {
-        attendance: l.attendance || '출석',
-        test_score: l.test_status === '실시' && l.test_score !== '' && l.test_score !== null ? String(l.test_score) : '',
-        concentration: l.concentration && l.concentration !== 'ABSENT' ? l.concentration : '',
-        // With prior homework the grade follows the checks unless the teacher picks one.
-        assignment_manual: priorReady ? '' : (l.assignment_completion || ''),
-        special_note: l.special_note || '',
-        student_notice: l.student_notice || '',
-        homework_replace_class: !!(todayReplace[s.student_id] || l.homework_replace_class === 'Y'),
-        personal_homework: homeworkLines(todayPersonal[s.student_id]),
-        progress_own: l.progress_own === 'Y',
-        own_progress: l.progress_own === 'Y' ? l.progress || '' : '',
-        test_own: l.test_own === 'Y',
-        class_test_score: '',
-        own_test_title: l.test_own === 'Y' ? l.test_title || '' : '',
-        own_test_max: l.test_own === 'Y' && l.test_max_score !== null && l.test_max_score !== undefined ? String(l.test_max_score) : '',
-        own_test_difficulty: l.test_own === 'Y' ? l.test_difficulty || '' : ''
-      }];
-    }))
-  };
-}
-
-function useUnsavedGuard(dirty, confirm) {
-  const router = useRouter();
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const onBeforeUnload = (e) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    // Links can't wait for the in-app dialog, so the click is held and replayed once confirmed.
-    const onClick = (e) => {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = e.target.closest && e.target.closest('a[href]');
-      const href = a ? a.getAttribute('href') || '' : '';
-      if (!a || a.target === '_blank' || a.hasAttribute('download') || !href || href.startsWith('#') || href.startsWith('tel:') || href.startsWith('mailto:')) return;
-      const url = new URL(a.href, window.location.href);
-      if (url.origin !== window.location.origin) return;
-      e.preventDefault();
-      e.stopPropagation();
-      confirm({
-        title: '저장하지 않은 수업 기록',
-        message: '저장하지 않은 수업 기록이 있습니다. 이 화면을 떠날까요?',
-        confirmLabel: '저장하지 않고 떠나기',
-        danger: true
-      }).then((ok) => {
-        if (ok) router.push(url.pathname + url.search + url.hash);
-      });
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    document.addEventListener('click', onClick, true);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      document.removeEventListener('click', onClick, true);
-    };
-  }, [dirty, confirm, router]);
+/**
+ * Progress boxes of a student's own textbooks (개별 교재). Unit titles are offered as suggestions, the
+ * first unfinished one as the hint; the last recorded progress can be copied in.
+ */
+function OwnBookProgress({ student, texts, onChange }) {
+  const withClass = student.class_books_too === 'Y';
+  return (
+    <div className="sr-field sr-progress sr-own-books" role="group" aria-label={`${student.name} 개별 교재 진도`}>
+      <span className="sr-label">개별 교재</span>
+      <div className="stack-sm" style={{ flex: 1 }}>
+        {student.own_books.map((b) => {
+          const listId = `own-units-${student.student_id}-${b.book_id}`;
+          const next = (b.units || []).find((u) => !u.completed);
+          const text = texts[b.book_id] || '';
+          return (
+            <div key={b.book_id} className="stack-sm">
+              <div className="cluster" style={{ flexWrap: 'nowrap' }}>
+                <span className="muted" style={{ minWidth: 72 }}>{b.name}</span>
+                <input value={text} list={(b.units || []).length ? listId : undefined} aria-label={`${student.name} ${b.name} 진도`}
+                  placeholder={next ? `예: ${next.title}` : '오늘 안 나갔으면 비워 두세요'} onChange={(e) => onChange(b.book_id, e.target.value)} />
+                {(b.units || []).length ? (
+                  <datalist id={listId}>{b.units.map((u) => <option key={u.unit_id} value={u.title} />)}</datalist>
+                ) : null}
+              </div>
+              {b.last ? (
+                <span className="hint">지난 수업({shortDate(b.last.date)}): {b.last.text}{' '}
+                  {!text ? <button type="button" className="link-btn" aria-label={`${b.name} 지난 진도 그대로 가져오기`} onClick={() => onChange(b.book_id, b.last.text)}>그대로 가져오기</button> : null}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+        <span className="hint">{withClass ? '반 진도와 함께 기록합니다.' : '적은 날은 반 진도 대신 이 진도로 기록합니다.'}</span>
+      </div>
+    </div>
+  );
 }
 
 /** ↑↓ from a field in one student row lands on the same field in the next row. */
@@ -176,7 +111,7 @@ function onStudentRowsKey(e) {
   focusRowField(next, zone && zone.dataset.nav, e.target.tagName === 'BUTTON' ? e.target.textContent : '');
 }
 
-function Editor({ data, onSaved, onGoDate, onGuard }) {
+function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [form, setForm] = useState(() => initialForm(data));
@@ -189,7 +124,16 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   const [commonOpen, setCommonOpen] = useState(() => !data.recorded_count);
   const [priorOpen, setPriorOpen] = useState(true);
   const dirty = JSON.stringify(form) !== baseline;
-  useUnsavedGuard(dirty, confirm);
+  useUnsavedGuard(dirty, {
+    title: '저장하지 않은 수업 기록',
+    message: '저장하지 않은 수업 기록이 있습니다. 이 화면을 떠날까요?'
+  });
+  // The recorder holds back reloads asked for by other screens while there are unsaved edits.
+  useEffect(() => {
+    if (!onDirtyChange) return undefined;
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   // Anything that reloads `data` rebuilds the form below, so ask before throwing edits away.
   const discardOk = async () => !dirty || confirm({
@@ -211,6 +155,10 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
     setForm(next);
     setBaseline(JSON.stringify(next));
   }, [data]);
+
+  // A reload hands over new `data` one render before the effect above rebuilds the form, so only
+  // the students the form already has are drawn (a student added to the class meanwhile waits a render).
+  const students = data.students.filter((st) => form.students[st.student_id]);
 
   const cls = data.class;
   const prior = data.prior_homework;
@@ -240,6 +188,8 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
     ...f,
     checks: Object.fromEntries(Object.entries(f.checks).map(([id, m]) => {
       if (sid !== null && sid !== id) return [id, m];
+      // 결석 students are not graded today; their cells are locked.
+      if (f.students[id] && f.students[id].attendance === '결석') return [id, m];
       const items = priorItemsForStudent(prior, id);
       return [id, Object.fromEntries(items.map((it) => [it.item_id, grade]))];
     }))
@@ -253,20 +203,27 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   }, [form.checks, prior]);
 
   const setPersonalHomework = (sid, list) => setStudent(sid, 'personal_homework', list);
+  const setOwnBook = (sid, bookId, text) => setForm((f) => ({
+    ...f,
+    students: { ...f.students, [sid]: { ...f.students[sid], own_books: { ...f.students[sid].own_books, [bookId]: text } } }
+  }));
 
   const homework = form.homework;
   const setHomework = (list) => setForm((f) => ({ ...f, homework: list }));
   const homeworkBooks = data.homework_books || [];
-  const labelBooks = (() => {
+  // Books whose names must be told apart in one place: the class's, plus one student's 개별 교재 and items.
+  // Other students' books stay out, so the same book name used by two students is not marked as a clash.
+  const labelBooksWith = (ownBooks, items) => {
     const byId = {};
-    [...(cls.textbooks || []), ...progressBooks, ...homeworkBooks].forEach((b) => {
-      if (b.book_id) byId[b.book_id] = { book_id: b.book_id, name: b.name, from: b.from || '', to: b.to || '' };
+    [...(cls.textbooks || []), ...progressBooks, ...homeworkBooks, ...ownBooks].forEach((b) => {
+      if (b.book_id && !byId[b.book_id]) byId[b.book_id] = { book_id: b.book_id, name: b.name, from: b.from || '', to: b.to || '' };
     });
-    [...priorClassItems, ...Object.values((prior && prior.personal_items_by_student) || {}).flat()].forEach((it) => {
+    items.forEach((it) => {
       if (it.book_id && !byId[it.book_id]) byId[it.book_id] = { book_id: it.book_id, name: it.book_name || '', from: '', to: '' };
     });
     return Object.values(byId);
-  })();
+  };
+  const labelBooks = labelBooksWith([], priorClassItems);
   const planHomework = data.daily_plan && data.daily_plan.homework ? data.daily_plan.homework : '';
   // The plan has one homework text: it belongs to a textbook only when the plan covers just that one.
   const planBooks = progressBooks.filter((b) => b.plan);
@@ -274,7 +231,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
 
   // 개별 공지 · 개인 숙제 are rarely used: folded per student unless opened or already filled.
   const [extraOpen, setExtraOpen] = useState({});
-  const presentCount = data.students.filter((s) => form.students[s.student_id].attendance !== '결석').length;
+  const presentCount = students.filter((s) => form.students[s.student_id].attendance !== '결석').length;
   const ses = form.session;
   const homeworkCount = homeworkPayload(homework, homeworkBooks).length;
   const commonSummary = [
@@ -314,9 +271,8 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
       setError('테스트 만점은 0보다 커야 합니다.');
       return focusClassMax();
     }
-    const ownTested = (v) => s.test_on && v.test_own && v.attendance !== '결석' && String(v.test_score).trim() !== '';
     // Saving an open other paper without a score would drop an earlier 실시 record on it.
-    const noScore = data.students.find((st) => {
+    const noScore = students.find((st) => {
       const v = form.students[st.student_id];
       return s.test_on && v.test_own && v.attendance !== '결석' && String(v.test_score).trim() === '';
     });
@@ -324,23 +280,23 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
       setError(`${noScore.name} 학생 다른 시험지 점수를 입력해 주세요.`);
       return document.getElementById(`rec-ts-${noScore.student_id}`)?.focus();
     }
-    const noMax = data.students.find((st) => {
+    const noMax = students.find((st) => {
       const v = form.students[st.student_id];
-      return ownTested(v) && !String(v.own_test_max).trim();
+      return ownTested(s, v) && !String(v.own_test_max).trim();
     });
     if (noMax) {
       setError(`${noMax.name} 학생 시험지 만점을 입력해 주세요.`);
       return document.getElementById(`rec-otm-${noMax.student_id}`)?.focus();
     }
-    const badMax = data.students.find((st) => {
+    const badMax = students.find((st) => {
       const v = form.students[st.student_id];
-      return ownTested(v) && !(toNumber(v.own_test_max) > 0);
+      return ownTested(s, v) && !(toNumber(v.own_test_max) > 0);
     });
     if (badMax) {
       setError(`${badMax.name} 학생 시험지 만점은 0보다 커야 합니다.`);
       return document.getElementById(`rec-otm-${badMax.student_id}`)?.focus();
     }
-    const badScore = data.students.find((st) => {
+    const badScore = students.find((st) => {
       const v = form.students[st.student_id];
       return s.test_on && v.attendance !== '결석' && String(v.test_score).trim() !== '' && Number.isNaN(toNumber(v.test_score));
     });
@@ -348,7 +304,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
       setError(`${badScore.name} 학생 점수를 숫자로 입력해 주세요.`);
       return document.getElementById(`rec-ts-${badScore.student_id}`)?.focus();
     }
-    const overMax = data.students.find((st) => {
+    const overMax = students.find((st) => {
       const v = form.students[st.student_id];
       if (!s.test_on || v.attendance === '결석' || String(v.test_score).trim() === '') return false;
       const max = Number(v.test_own ? v.own_test_max : s.test_max_score);
@@ -360,50 +316,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
     }
     setSaving(true);
     try {
-      // Thin adapter: form → saveTodaySession payload (no extra domain branches here).
-      await api('saveTodaySession', {
-        lesson_date: data.date,
-        class_id: cls.class_id,
-        session: {
-          ...progressPayload(s, progressBooks), content: s.content, class_notice: s.class_notice, memo: s.memo,
-          test_title: s.test_on ? s.test_title : '', test_max_score: s.test_on ? s.test_max_score : '', test_difficulty: s.test_on ? s.test_difficulty : '',
-          test_scope: s.test_on ? s.test_scope : ''
-        },
-        prior: hasPriorHomework ? {
-          assigned_date: prior.assigned_date,
-          checks: data.students.flatMap((st) => priorItemsForStudent(prior, st.student_id).map((it) => ({
-            item_id: it.item_id,
-            student_id: st.student_id,
-            status: (form.checks[st.student_id] || {})[it.item_id] || ''
-          })))
-        } : null,
-        homework_items: homeworkPayload(homework, homeworkBooks),
-        ...(data.daily_plan ? { plan_done_status: form.plan_done } : {}),
-        students: data.students.map((st) => {
-          const v = form.students[st.student_id];
-          const tested = s.test_on && v.attendance !== '결석' && String(v.test_score).trim() !== '';
-          const own = v.progress_own && v.own_progress.trim() !== '' && v.own_progress.trim() !== classProgress;
-          return {
-            ...(own ? { progress_own: 'Y', progress: v.own_progress.trim() } : { progress_own: '' }),
-            ...(ownTested(v) ? {
-              test_own: 'Y',
-              test_title: v.own_test_title.trim(),
-              test_max_score: v.own_test_max,
-              test_difficulty: v.own_test_difficulty
-            } : { test_own: '' }),
-            student_id: st.student_id,
-            attendance: v.attendance,
-            test_status: tested ? '실시' : '미실시',
-            test_score: tested ? v.test_score : '',
-            concentration: v.concentration,
-            assignment_completion: v.assignment_manual,
-            special_note: v.special_note,
-            student_notice: v.student_notice,
-            homework_replace_class: v.homework_replace_class ? 'Y' : '',
-            personal_homework: homeworkPayload(v.personal_homework, homeworkBooks)
-          };
-        })
-      });
+      await api('saveTodaySession', savePayload(data, form));
       toast('수업 기록을 저장했습니다.');
       setSavedOnce(true);
       setBaseline(JSON.stringify(form));
@@ -418,7 +331,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
 
   // Ctrl+S (⌘S) saves; ignored while a dialog is open or nothing can be saved.
   const saveRef = useRef(save);
-  saveRef.current = () => { if (!saving && data.students.length && !document.querySelector('.modal')) save(); };
+  saveRef.current = () => { if (!saving && students.length && !document.querySelector('.modal')) save(); };
   useEffect(() => {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
@@ -506,16 +419,16 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         <div className="card-head">
           <h2>학생별 기록</h2>
           <span className="cluster">
-            {data.students.length > 1 ? <span className="hint desktop-only">↑↓ 키로 학생 이동</span> : null}
-            <span className="muted">출석 {presentCount}/{data.students.length}명</span>
+            {students.length > 1 ? <span className="hint desktop-only">↑↓ 키로 학생 이동</span> : null}
+            <span className="muted">출석 {presentCount}/{students.length}명</span>
           </span>
         </div>
         {data.on_leave && data.on_leave.length ? (
           <p className="hint">휴원 학생 {data.on_leave.length}명({data.on_leave.map((s) => s.name).join(', ')})은 명단에서 뺐습니다.</p>
         ) : null}
-        {data.students.length ? (
+        {students.length ? (
           <div className="student-rows" onKeyDown={onStudentRowsKey}>
-            {data.students.map((st) => {
+            {students.map((st) => {
               const v = form.students[st.student_id];
               const absent = v.attendance === '결석';
               const grade = v.assignment_manual || autoGrade(st.student_id);
@@ -528,6 +441,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                       <Link href={`/students/${st.student_id}`}>{st.name}</Link>
                       {st.off_roster ? <span className="tag muted">명단 밖</span> : null}
                       {v.progress_own ? <span className="tag">개인 진도</span> : null}
+                      {(st.own_books || []).length ? <span className="tag">개별 교재</span> : null}
                       {form.session.test_on && v.test_own ? <span className="tag">다른 시험지</span> : null}
                       <Badges badges={st.badges} quiet />
                     </div>
@@ -537,7 +451,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                         {['출석', '결석'].map((a) => <button key={a} type="button" className={'chip' + (a === '결석' ? ' danger' : '')} aria-pressed={v.attendance === a} onClick={() => setStudent(st.student_id, 'attendance', a)}>{a}</button>)}
                       </div>
                     </div>
-                    {absent ? <span className="muted sr-absent">결석 — 점수·집중도 입력 안 함</span> : (
+                    {absent ? <span className="muted sr-absent">결석 — 점수·집중도·과제 입력 안 함</span> : (
                       <>
                         {form.session.test_on ? (
                           <div className="sr-field">
@@ -552,18 +466,18 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                           <span className="sr-label">집중도</span>
                           <Chips value={v.concentration} options={CONC} label={`${st.name} 집중도`} nav="conc" onChange={(x) => setStudent(st.student_id, 'concentration', x)} />
                         </div>
+                        <div className="sr-field sr-grade">
+                          <span className="sr-label">과제{!v.assignment_manual && grade ? ' (자동)' : ''}</span>
+                          <Chips value={grade} options={ASSIGN} label={`${st.name} 과제 이행`} nav="assign" onChange={(x) => setStudent(st.student_id, 'assignment_manual', x)} />
+                        </div>
                       </>
                     )}
-                    <div className="sr-field sr-grade">
-                      <span className="sr-label">과제{!v.assignment_manual && grade ? ' (자동)' : ''}</span>
-                      <Chips value={grade} options={ASSIGN} label={`${st.name} 과제 이행`} nav="assign" onChange={(x) => setStudent(st.student_id, 'assignment_manual', x)} />
-                    </div>
                   </div>
                   <div className="sr-sub">
                     <input value={v.special_note} data-nav="note" aria-label={`${st.name} 특이사항`} placeholder="특이사항 · 학생 피드백" onChange={(e) => setStudent(st.student_id, 'special_note', e.target.value)} />
                     {!v.progress_own || (form.session.test_on && !v.test_own && !absent) || !extra ? (
                       <span className="sr-links">
-                        {!v.progress_own ? <button type="button" className="link-btn" onClick={() => setOwnProgress(st.student_id, true)}>진도 다름</button> : null}
+                        {!v.progress_own && !(st.own_books || []).length ? <button type="button" className="link-btn" onClick={() => setOwnProgress(st.student_id, true)}>진도 다름</button> : null}
                         {form.session.test_on && !v.test_own && !absent ? <button type="button" className="link-btn" onClick={() => { clearErrorFor(st.name); setOwnTest(st.student_id, true); }}>다른 시험지</button> : null}
                         {!extra ? <button type="button" className="link-btn" onClick={() => setExtraOpen((o) => ({ ...o, [st.student_id]: true }))}>+ 개별 공지 · 개인 숙제</button> : null}
                       </span>
@@ -589,6 +503,9 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                       <button type="button" className="link-btn" onClick={() => setOwnProgress(st.student_id, false)}>반 진도로</button>
                     </div>
                   ) : null}
+                  {(st.own_books || []).length ? (
+                    <OwnBookProgress student={st} texts={v.own_books} onChange={(bookId, text) => setOwnBook(st.student_id, bookId, text)} />
+                  ) : null}
                   {extra ? <div className="sr-extra">
                     <input value={v.student_notice} aria-label={`${st.name} 개별 공지`} placeholder="개별 공지 (피드백과 별도)" onChange={(e) => setStudent(st.student_id, 'student_notice', e.target.value)} />
                     <div className="cluster">
@@ -610,7 +527,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                       </button>
                     </div>
                     {(v.personal_homework || []).length ? (
-                      <PersonalHomework name={st.name} books={homeworkBooks} lines={v.personal_homework} onChange={(list) => setPersonalHomework(st.student_id, list)} />
+                      <PersonalHomework name={st.name} books={personalBooks(data, st)} lines={v.personal_homework} onChange={(list) => setPersonalHomework(st.student_id, list)} />
                     ) : <span className="muted">반 공통 숙제만 냅니다.</span>}
                   </div> : null}
                 </div>
@@ -635,7 +552,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         </div>
         {hasPriorHomework ? (priorOpen ? (
           <div id="rec-prior">
-            {!prior.has_checks ? <p className="hint" style={{ marginTop: 0 }}>아직 확인 전이라 모두 A로 채워 두었습니다. 항목마다 A(잘함)·B(보통)·C(미흡)를 고르면 평균으로 계산한 과제 등급이 학생별 기록의 과제 칸에 표시됩니다.</p> : null}
+            {!prior.has_checks ? <p className="hint" style={{ marginTop: 0 }}>아직 확인 전이라 모두 A로 채워 두었습니다. 오늘 결석한 학생은 결석으로 기록하고, 숙제를 낸 날 결석한 학생은 비워 두었습니다. 항목마다 A(잘함)·B(보통)·C(미흡)를 고르면 평균으로 계산한 과제 등급이 학생별 기록의 과제 칸에 표시됩니다.</p> : null}
             <div className="table-wrap">
               <table className="data-table check-table stack-mobile">
                 <thead>
@@ -647,21 +564,32 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.students.map((st) => {
+                  {students.map((st) => {
                     const replace = !!(prior.replace_by_student && prior.replace_by_student[st.student_id]);
                     const personal = ((prior.personal_items_by_student && prior.personal_items_by_student[st.student_id]) || []).filter((it) => it.item_id);
+                    const absentToday = form.students[st.student_id].attendance === '결석';
+                    const absentThen = !!(prior.absent_on_assigned && prior.absent_on_assigned[st.student_id]);
+                    // A day already saved as 결석 may carry grades entered later; a day turned 결석 just now has none.
+                    const storedAbsent = !!st.lesson && st.lesson.attendance === '결석';
+                    const lateGrade = (it) => (storedAbsent ? ((prior.checks_by_student && prior.checks_by_student[st.student_id]) || {})[it.item_id] || '' : '');
+                    const absentCell = (it) => (lateGrade(it) ? `${lateGrade(it)} (나중에 확인)` : '결석');
                     return (
                       <tr key={st.student_id}>
                         <td className="primary">
                           <strong>{st.name}</strong>
                           {replace ? <span className="tag muted" style={{ marginLeft: 6 }}>반 숙제 제외</span> : null}
+                          {absentToday ? <span className="tag danger" style={{ marginLeft: 6 }}>오늘 결석</span> : null}
+                          {absentThen && !absentToday ? <span className="tag muted" style={{ marginLeft: 6 }}>숙제 낸 날 결석</span> : null}
                         </td>
                         {priorClassItems.map((it) => {
+                          const itemLabel = homeworkCheckLabel(it, labelBooks);
                           if (replace) {
-                            return <td key={it.item_id} className="center muted" data-label={homeworkCheckLabel(it, labelBooks)}>—</td>;
+                            return <td key={it.item_id} className="center muted" data-label={itemLabel}>—</td>;
+                          }
+                          if (absentToday) {
+                            return <td key={it.item_id} className="center muted" data-label={itemLabel}>{absentCell(it)}</td>;
                           }
                           const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
-                          const itemLabel = homeworkCheckLabel(it, labelBooks);
                           return (
                             <td key={it.item_id} className="center" data-label={itemLabel}>
                               <GradeSelect value={grade} label={`${st.name} ${itemLabel}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
@@ -673,17 +601,19 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                             <div className="stack-sm">
                               {personal.map((it) => {
                                 const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
+                                const itemLabel = homeworkCheckLabel(it, labelBooksWith(st.own_homework_books || [], [...priorClassItems, ...personal]));
                                 return (
                                   <label key={it.item_id} className="check-label" style={{ margin: 0 }}>
-                                    <GradeSelect value={grade} label={`${st.name} ${homeworkCheckLabel(it, labelBooks)}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
-                                    <span>{homeworkCheckLabel(it, labelBooks)} <span className="tag muted">개인</span></span>
+                                    {absentToday ? <span className="muted">{absentCell(it)}</span>
+                                      : <GradeSelect value={grade} label={`${st.name} ${itemLabel}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />}
+                                    <span>{itemLabel} <span className="tag muted">개인</span></span>
                                   </label>
                                 );
                               })}
                             </div>
                           ) : <span className="muted">—</span>}
                         </td>
-                        <td className="check-all"><button type="button" className="link-btn" onClick={() => setAllChecks(st.student_id, 'A')}>모두 A</button></td>
+                        <td className="check-all">{absentToday ? null : <button type="button" className="link-btn" onClick={() => setAllChecks(st.student_id, 'A')}>모두 A</button>}</td>
                       </tr>
                     );
                   })}
@@ -702,7 +632,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
         </span>
         <span className="cluster save-actions">
           {data.recorded_count || savedOnce ? <button type="button" className="btn secondary" onClick={() => setReports(true)} disabled={dirty}>일일 보고서</button> : null}
-          <button type="button" className="btn" onClick={save} disabled={saving || !data.students.length} title="저장 (Ctrl+S)">{saving ? '저장 중…' : '저장'}</button>
+          <button type="button" className="btn" onClick={save} disabled={saving || !students.length} title="저장 (Ctrl+S)">{saving ? '저장 중…' : '저장'}</button>
         </span>
       </div>
       {reports ? <DailyReportsModal classId={cls.class_id} className={cls.class_name} date={data.date} onClose={() => setReports(false)} /> : null}
@@ -712,7 +642,11 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
 
 /** `onGuard(fn)` registers an async "ok to leave?" check for the page's own date buttons; `onGuard(null)` on unmount. */
 export default function LessonRecorder({ classId, date, today, backHref, onGoDate, onGuard }) {
-  const state = useApi(() => api('getTodayClassSession', date, classId), [classId, date]);
+  // Another screen saving (an approved AI 비서 proposal) asks every screen to reload. With unsaved
+  // edits here that reload would rebuild the form and drop them, so it waits and a notice is shown.
+  const dirtyRef = useRef(false);
+  const setDirty = useCallback((dirty) => { dirtyRef.current = dirty; }, []);
+  const state = useApi(() => api('getTodayClassSession', date, classId), [classId, date], { holdReload: () => dirtyRef.current });
   // The error box's retry reloads `data`, which rebuilds the editor form, so it goes through the same guard.
   const guardRef = useRef(null);
   const registerGuard = useCallback((fn) => {
@@ -744,7 +678,13 @@ export default function LessonRecorder({ classId, date, today, backHref, onGoDat
               <button type="button" className="btn secondary sm" disabled={!d.next_meeting} aria-label={d.next_meeting ? `다음 수업 ${shortDate(d.next_meeting)}` : '다음 수업 없음'} onClick={() => goDate(d.next_meeting)}><span className="rec-nav-label">다음 수업 </span>▶</button>
             </div>
           </div>
-          <Editor key={`${d.class.class_id}:${d.date}`} data={d} onSaved={state.reload} onGoDate={onGoDate} onGuard={registerGuard} />
+          {state.stale ? (
+            <div className="notice-bar rec-stale" role="status">
+              <span>다른 곳(AI 비서 등)에서 기록이 바뀌었습니다. 이 화면은 바뀌기 전 내용이며, 지금 저장하면 이 수업일 기록은 이 화면의 내용으로 덮어씁니다.</span>
+              <button type="button" className="btn secondary sm" onClick={retry}>새로 불러오기</button>
+            </div>
+          ) : null}
+          <Editor key={`${d.class.class_id}:${d.date}`} data={d} onSaved={state.reload} onGoDate={onGoDate} onGuard={registerGuard} onDirtyChange={setDirty} />
         </>
       )}
     </Async>

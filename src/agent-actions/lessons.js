@@ -6,6 +6,7 @@ var LMS = (typeof LMS !== 'undefined') ? LMS : {};
 if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
   LMS = require('../00_Core.js');
   require('../26_Textbooks.js');
+  require('../28_StudentTextbooks.js');
 }
 
 var STUDENT_ID = LMS.AGENT_PARAM.studentId;
@@ -18,7 +19,7 @@ var LESSON_PARAMS = {
   test_score: { type: 'number', description: '테스트 점수 (실시일 때)' },
   test_max_score: { type: 'number', description: '테스트 만점 (비우면 그날 반 기록의 만점)' },
   test_difficulty: { type: 'string', enum: LMS.DIFFICULTY, description: '테스트 난이도' },
-  assignment_completion: { type: 'string', enum: LMS.ASSIGNMENT, description: '과제 이행 등급 (A 잘함, B 보통, C 미흡(안 한 숙제 포함))' },
+  assignment_completion: { type: 'string', enum: LMS.ASSIGNMENT, description: '과제 이행 등급 (A 잘함, B 보통, C 미흡(안 한 숙제 포함)). 결석이면 등급 대신 결석으로 기록되고 그날 확인하는 숙제도 결석이 됩니다.' },
   concentration: { type: 'string', enum: LMS.CONCENTRATION, description: '수업 집중도 A–D, 결석이면 ABSENT' },
   special_note: { type: 'string', description: '특이사항' },
   student_notice: { type: 'string', description: '학생·학부모 전달사항' }
@@ -52,6 +53,8 @@ var BOOK_PROGRESS_PARAM = {
 var LES_STUDENT_FIELDS_ = Object.keys(LESSON_PARAMS);
 // Class values: an edit on one student row becomes the class record of that day.
 var LES_CLASS_FIELDS_ = ['progress', 'homework'];
+// Free texts of a student row: what a batch save writes over, both sides go on the card.
+var LES_TEXT_FIELDS_ = LES_STUDENT_FIELDS_.filter(function (k) { return LESSON_PARAMS[k].type === 'string' && !LESSON_PARAMS[k].enum; });
 var LES_LABELS_ = {
   attendance: '출결', test_status: '테스트', test_score: '점수', test_max_score: '만점', test_difficulty: '난이도',
   assignment_completion: '과제', concentration: '집중도', special_note: '특이사항', student_notice: '학생 전달사항',
@@ -292,9 +295,11 @@ var actions = {
       var v = lesValidate_(svc, Object.assign({}, row, changes), row);
       var out = { lesson_id: row.lesson_id };
       var diff = [];
+      var details = [];
       Object.keys(changes).forEach(function (k) {
         if (lesSame_(row[k], v[k])) return;
         out[k] = v[k];
+        details.push({ label: LES_LABELS_[k], before: lesStr_(row[k]), after: lesStr_(v[k]) });
         diff.push(LES_LABELS_[k] + ' ' + (lesShort_(row[k]) || '없음') + ' → ' + (lesShort_(v[k]) || '없음'));
       });
       if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
@@ -307,7 +312,8 @@ var actions = {
         before: diff.join(', '),
         after: '',
         text: name + ' · ' + row.lesson_date + ' ' + cname + ' 수업 기록 수정: ' + diff.join(', ') +
-          (classWide ? ' (진도·숙제는 반 기록이라 그날 반 학생 모두에게 반영)' : '')
+          (classWide ? ' (진도·숙제는 반 기록이라 그날 반 학생 모두에게 반영)' : ''),
+        details: details
       };
     },
     run: function (svc, args) {
@@ -318,6 +324,73 @@ var actions = {
       var ok = !!row && LES_STUDENT_FIELDS_.every(function (k) { return args[k] === undefined || lesSame_(row[k], args[k]); }) &&
         lesClassFieldsOk_(svc, row, args);
       return { ok: ok, after: row ? lesSummary_(row) : '' };
+    }
+  },
+
+  save_own_book_progress: {
+    label: '개별 교재 진도',
+    progress: '개별 교재 진도 준비 중',
+    description: '개별 진도를 나가는 학생의 그날 수업 기록에 개별 교재별 진도를 적습니다. 바꿀 교재만 넣으면 다른 개별 교재의 진도는 그대로 두고, 빈 글이면 그 교재의 진도를 지웁니다. ' +
+      '학생 설정에 따라 반 진도 대신 기록되거나(기본) 반 진도와 함께 기록됩니다. book_id는 get_student_profile의 textbooks, lesson_id는 get_student_lessons로 찾습니다. 그날 수업 기록이 없으면 먼저 save_lesson으로 만듭니다.',
+    surfaces: ['assistant', 'mcp'],
+    limits: { own_book_progress: '권' },
+    parameters: {
+      type: 'object',
+      properties: {
+        lesson_id: { type: 'string', description: '수업 기록 ID (예: LES-0012)' },
+        own_book_progress: {
+          type: 'array',
+          maxItems: 30,
+          description: '개별 교재별 진도',
+          items: {
+            type: 'object',
+            properties: {
+              book_id: { type: 'string', description: '개별 교재 ID' },
+              text: { type: 'string', description: '이 교재의 진도 (빈 값이면 지움)' }
+            },
+            required: ['book_id', 'text']
+          }
+        }
+      },
+      required: ['lesson_id', 'own_book_progress']
+    },
+    preview: function (svc, args) {
+      args = args || {};
+      var row = LMS.findById(svc.table('Lessons'), 'lesson_id', lesStr_(args.lesson_id));
+      if (!row) throw new Error('수업 기록(' + (lesStr_(args.lesson_id) || '없음') + ')을 찾을 수 없습니다. get_student_lessons로 lesson_id를 확인해 주세요.');
+      var student = lesStudent_(svc, row.student_id);
+      if (!Array.isArray(args.own_book_progress) || !args.own_book_progress.length) throw new Error('own_book_progress에 개별 교재를 하나 이상 넣어 주세요.');
+      var sent = args.own_book_progress.map(function (p) { return { book_id: lesStr_(p && p.book_id), text: lesStr_(p && p.text) }; });
+      var stored = LMS.bookProgressList(row.own_book_progress);
+      // Checked as the save checks it; the merge is done again on approval with the newest stored list.
+      var next = LMS.resolveOwnBookProgress(lesMergeBooks_(sent, stored).concat(sent.filter(function (p) { return !p.text; })), student, row.class_id, row);
+      if (lesBookKey_(next) === lesBookKey_(stored)) throw new Error('바뀌는 내용이 없습니다.');
+      var name = lesStr_(student.name);
+      var cname = LMS.agentClassName(svc.table, row.class_id);
+      var shown = function (list) { return LMS.bookProgressText(list) || '없음'; };
+      return {
+        args: { lesson_id: row.lesson_id, own_book_progress: sent },
+        target: { student_id: lesStr_(row.student_id), student_name: name, class_name: cname, date: lesStr_(row.lesson_date) },
+        before: shown(stored),
+        after: shown(next),
+        text: name + ' · ' + row.lesson_date + ' ' + cname + ' 개별 교재 진도: ' + shown(stored) + ' → ' + shown(next) +
+          (next.length ? (LMS.studentBooksWithClass(student) ? ' (반 진도와 함께 기록)' : ' (반 진도 대신 기록)') : ' (반 진도를 따름)')
+      };
+    },
+    run: function (svc, args) {
+      var row = LMS.findById(svc.table('Lessons'), 'lesson_id', args.lesson_id);
+      if (!row) throw new Error('수업 기록을 찾을 수 없습니다.');
+      var list = lesMergeBooks_(args.own_book_progress, LMS.bookProgressList(row.own_book_progress));
+      return svc.api.updateLesson({ lesson_id: args.lesson_id, own_book_progress: list });
+    },
+    verify: function (svc, args) {
+      var row = LMS.findById(svc.table('Lessons'), 'lesson_id', args.lesson_id);
+      var own = row ? LMS.bookProgressList(row.own_book_progress) : [];
+      var ok = !!row && args.own_book_progress.every(function (p) {
+        var hit = own.filter(function (o) { return o.book_id === p.book_id; })[0];
+        return lesStr_(p.text) ? !!hit && hit.text === lesStr_(p.text) : !hit;
+      });
+      return { ok: ok, after: LMS.bookProgressText(own) };
     }
   },
 
@@ -351,6 +424,7 @@ var actions = {
       var fresh = [];
       var overwrite = [];
       var absent = [];
+      var details = [];
       var items = list.map(function (it) {
         var student = lesStudent_(svc, it && it.student_id);
         if (seen[student.student_id]) throw new Error(student.name + ' 학생이 두 번 들어 있습니다.');
@@ -360,10 +434,20 @@ var actions = {
         var v = lesValidate_(svc, Object.assign({ class_id: cls.class_id, lesson_date: date }, item), prev);
         (prev ? overwrite : fresh).push(student.name);
         if (v.attendance === '결석') absent.push(student.name);
+        // The line names the students only. Listed: every text that is written, and for a record
+        // that is written over, every stored value that is replaced or emptied.
+        LES_STUDENT_FIELDS_.forEach(function (k) {
+          var was = prev ? lesStr_(prev[k]) : '';
+          if (LES_TEXT_FIELDS_.indexOf(k) === -1 && !was) return;
+          details.push({ label: student.name + ' · ' + (LES_LABELS_[k] || k), before: was, after: lesStr_(v[k]), hidden: true });
+        });
         return item;
       });
       var out = { class_id: cls.class_id, lesson_date: date, items: items };
-      if (args.class_notice !== undefined && args.class_notice !== null) out.class_notice = lesStr_(args.class_notice);
+      if (args.class_notice !== undefined && args.class_notice !== null) {
+        out.class_notice = lesStr_(args.class_notice);
+        details.push({ label: '반 공지', before: lesStr_(svc.api.getClassSessionNotice(date, cls.class_id)), after: out.class_notice, hidden: true });
+      }
       var parts = [];
       if (fresh.length) parts.push('새로 ' + fresh.length + '명(' + lesNames_(fresh) + ')');
       if (overwrite.length) parts.push('덮어쓰기 ' + overwrite.length + '명(' + lesNames_(overwrite) + ', 넣지 않은 항목은 비워짐)');
@@ -374,7 +458,8 @@ var actions = {
         after: items.length + '명',
         text: cls.class_name + ' ' + date + ' 수업 기록 ' + items.length + '명 저장: ' + parts.join(', ') +
           (absent.length ? ' · 결석 ' + absent.length + '명(' + lesNames_(absent) + ')' : '') +
-          (out.class_notice !== undefined ? ' · 반 공지 「' + lesShort_(out.class_notice) + '」' : '')
+          (out.class_notice !== undefined ? ' · 반 공지 「' + lesShort_(out.class_notice) + '」' : ''),
+        details: details
       };
     },
     run: function (svc, args) {
@@ -413,6 +498,7 @@ var actions = {
       var input = LMS.validateClassSessionInput(Object.assign({ lesson_date: date, class_id: cls.class_id }, fields));
       var before = svc.api.getClassSession(date, cls.class_id);
       var diff = [];
+      var details = [];
       var out = { lesson_date: date, class_id: cls.class_id };
       if (args.book_progress !== undefined && args.book_progress !== null) {
         if (input.progress !== undefined) throw new Error('progress와 book_progress는 한 번에 하나만 넣어 주세요.');
@@ -425,12 +511,14 @@ var actions = {
         if (lesBookKey_(books) !== lesBookKey_(before.book_progress)) {
           out.book_progress = sent;
           diff.push('진도 ' + (before.progress || '없음') + ' → ' + (resolved.progress || '없음'));
+          details.push({ label: '진도', before: lesStr_(before.progress), after: lesStr_(resolved.progress) });
         }
       }
       LMS.CLASS_SESSION_FIELDS.forEach(function (k) {
         if (input[k] === undefined || lesSame_(before[k], input[k])) return;
         out[k] = input[k];
         diff.push(LES_LABELS_[k] + ' ' + (lesShort_(before[k]) || '없음') + ' → ' + (lesShort_(input[k]) || '없음'));
+        details.push({ label: LES_LABELS_[k], before: lesStr_(before[k]), after: lesStr_(input[k]) });
       });
       if (!diff.length) throw new Error('바뀌는 내용이 없습니다. 바꿀 항목과 새 값을 입력해 주세요.');
       var lessons = svc.table('Lessons').filter(function (r) {
@@ -441,7 +529,8 @@ var actions = {
         target: { class_id: cls.class_id, class_name: lesStr_(cls.class_name), date: date },
         before: diff.join(', '),
         after: '',
-        text: cls.class_name + ' ' + date + ' 반 수업 기록: ' + diff.join(', ') + (lessons ? ' · 그날 학생 기록 ' + lessons + '건에 반영' : '')
+        text: cls.class_name + ' ' + date + ' 반 수업 기록: ' + diff.join(', ') + (lessons ? ' · 그날 학생 기록 ' + lessons + '건에 반영' : ''),
+        details: details
       };
     },
     run: function (svc, args) {
@@ -478,7 +567,8 @@ var actions = {
         target: { class_id: cls.class_id, class_name: lesStr_(cls.class_name), date: date },
         before: before,
         after: text,
-        text: cls.class_name + ' ' + date + ' 반 공지' + (text ? ': 「' + (lesShort_(before) || '없음') + '」 → 「' + lesShort_(text) + '」' : ' 삭제: 「' + lesShort_(before) + '」')
+        text: cls.class_name + ' ' + date + ' 반 공지' + (text ? ': 「' + (lesShort_(before) || '없음') + '」 → 「' + lesShort_(text) + '」' : ' 삭제: 「' + lesShort_(before) + '」'),
+        details: [{ label: '반 공지', before: before, after: text }]
       };
     },
     run: function (svc, args) {
