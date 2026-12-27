@@ -9,7 +9,7 @@ import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { useUnsavedGuard } from '@/components/ui/useUnsavedGuard';
 import Badges from '@/components/domain/Badges';
 import ClassProgressField from './ClassProgressField';
-import { HomeworkGroup, HomeworkSection, PersonalHomework } from './HomeworkFields';
+import { HomeworkGroup, HomeworkSection, PersonalHomework, distinctBookLabel, homeworkCheckLabel } from './HomeworkFields';
 import DailyReportsModal from './DailyReportsModal';
 import CancelDayDialog from '@/components/domain/class/CancelDayDialog';
 import { api, useApi } from '@/lib/client-api';
@@ -211,6 +211,19 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
   const homework = form.homework;
   const setHomework = (list) => setForm((f) => ({ ...f, homework: list }));
   const homeworkBooks = data.homework_books || [];
+  // Books whose names must be told apart in one place: the class's, plus one student's 개별 교재 and items.
+  // Other students' books stay out, so the same book name used by two students is not marked as a clash.
+  const labelBooksWith = (ownBooks, items) => {
+    const byId = {};
+    [...(cls.textbooks || []), ...progressBooks, ...homeworkBooks, ...ownBooks].forEach((b) => {
+      if (b.book_id && !byId[b.book_id]) byId[b.book_id] = { book_id: b.book_id, name: b.name, from: b.from || '', to: b.to || '' };
+    });
+    items.forEach((it) => {
+      if (it.book_id && !byId[it.book_id]) byId[it.book_id] = { book_id: it.book_id, name: it.book_name || '', from: '', to: '' };
+    });
+    return Object.values(byId);
+  };
+  const labelBooks = labelBooksWith([], priorClassItems);
   const planHomework = data.daily_plan && data.daily_plan.homework ? data.daily_plan.homework : '';
   // The plan has one homework text: it belongs to a textbook only when the plan covers just that one.
   const planBooks = progressBooks.filter((b) => b.plan);
@@ -365,7 +378,7 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
           <ClassProgressField ses={form.session} books={progressBooks} lastProgress={data.last_progress}
             onChange={(patch) => setForm((f) => ({ ...f, session: { ...f.session, ...patch } }))}
             renderHomework={(b) => (homeworkBooks.some((x) => x.book_id === b.book_id)
-              ? <HomeworkGroup book={b} label={`${b.name} 숙제`} lines={homework} prior={prior} onChange={setHomework} /> : null)}>
+              ? <HomeworkGroup book={b} label={`${distinctBookLabel(b, progressBooks)} 숙제`} lines={homework} prior={prior} onChange={setHomework} /> : null)}>
             {data.daily_plan ? (
               <div className="plan-check">
                 <span>계획: <strong>{data.daily_plan.title || data.daily_plan.content}</strong></span>
@@ -545,7 +558,7 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
                 <thead>
                   <tr>
                     <th>학생</th>
-                    {priorClassItems.map((it) => <th key={it.item_id} className="center">{it.title}</th>)}
+                    {priorClassItems.map((it) => <th key={it.item_id} className="center">{homeworkCheckLabel(it, labelBooks)}</th>)}
                     <th>개인 숙제</th>
                     <th />
                   </tr>
@@ -569,16 +582,17 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
                           {absentThen && !absentToday ? <span className="tag muted" style={{ marginLeft: 6 }}>숙제 낸 날 결석</span> : null}
                         </td>
                         {priorClassItems.map((it) => {
+                          const itemLabel = homeworkCheckLabel(it, labelBooks);
                           if (replace) {
-                            return <td key={it.item_id} className="center muted" data-label={it.title}>—</td>;
+                            return <td key={it.item_id} className="center muted" data-label={itemLabel}>—</td>;
                           }
                           if (absentToday) {
-                            return <td key={it.item_id} className="center muted" data-label={it.title}>{absentCell(it)}</td>;
+                            return <td key={it.item_id} className="center muted" data-label={itemLabel}>{absentCell(it)}</td>;
                           }
                           const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
                           return (
-                            <td key={it.item_id} className="center" data-label={it.title}>
-                              <GradeSelect value={grade} label={`${st.name} ${it.title}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
+                            <td key={it.item_id} className="center" data-label={itemLabel}>
+                              <GradeSelect value={grade} label={`${st.name} ${itemLabel}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
                             </td>
                           );
                         })}
@@ -587,11 +601,12 @@ function Editor({ data, onSaved, onGoDate, onGuard, onDirtyChange }) {
                             <div className="stack-sm">
                               {personal.map((it) => {
                                 const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
+                                const itemLabel = homeworkCheckLabel(it, labelBooksWith(st.own_homework_books || [], [...priorClassItems, ...personal]));
                                 return (
                                   <label key={it.item_id} className="check-label" style={{ margin: 0 }}>
                                     {absentToday ? <span className="muted">{absentCell(it)}</span>
-                                      : <GradeSelect value={grade} label={`${st.name} ${it.title}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />}
-                                    <span>{it.title} <span className="tag muted">개인</span></span>
+                                      : <GradeSelect value={grade} label={`${st.name} ${itemLabel}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />}
+                                    <span>{itemLabel} <span className="tag muted">개인</span></span>
                                   </label>
                                 );
                               })}

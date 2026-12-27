@@ -173,11 +173,11 @@ LMS.createHomework = function (ctx) {
   /** Sent homework lines of a day with their textbook and title settled (LMS.resolveHomeworkItems). */
   function resolveItems(date, classId, list, studentId) {
     var owner = LMS.toStr(studentId);
-    // Lines keep a textbook only from items they could share it with: the class's and the owner's own.
-    var stored = sessionSync.homeworkItems(date, classId).filter(function (it) {
-      return LMS.isClassHomeworkItem(it) || LMS.toStr(it.student_id) === owner;
-    });
-    return LMS.resolveHomeworkItems(list, LMS.homeworkBooks(booksFor_(classId, studentId), stored), stored);
+    // Lines keep a textbook only from items they could share it with: the owner's own, then the class's.
+    var all = sessionSync.homeworkItems(date, classId);
+    var own = all.filter(function (it) { return LMS.toStr(it.student_id) === owner; });
+    var shared = owner ? all.filter(LMS.isClassHomeworkItem) : [];
+    return LMS.resolveHomeworkItems(list, LMS.homeworkBooks(booksFor_(classId, studentId), own.concat(shared)), own, shared);
   }
 
   /** Books homework may use: the class's, and for a student's own items their 개별 교재 in that class. */
@@ -215,7 +215,7 @@ LMS.createHomework = function (ctx) {
     var classId = LMS.toStr(data.class_id);
     ctx.requireClass(classId);
     if (!LMS.isIsoDate(date)) throw new Error('수업 날짜가 올바르지 않습니다.');
-    replaceHomeworkItems_(date, classId, '', sentItems_(date, classId, data));
+    replaceHomeworkItems_(date, classId, '', sentItems_(date, classId, data, ''));
     return getSessionHomework(date, classId);
   }
 
@@ -262,7 +262,7 @@ LMS.createHomework = function (ctx) {
     var prior = opts.prior || {};
     var assertStudent = typeof opts.assertStudent === 'function' ? opts.assertStudent : function () {};
 
-    var classItems = resolveItems(date, classId, opts.homework_items);
+    var classItems = resolveItems(date, classId, opts.homework_items, '');
     var personalByStudent = {};
     students.forEach(function (s) {
       personalByStudent[LMS.toStr(s.student_id)] = resolveItems(date, classId, s.personal_homework, LMS.toStr(s.student_id));

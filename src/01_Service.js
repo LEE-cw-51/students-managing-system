@@ -199,8 +199,11 @@ LMS.createService = function (store) {
     saveTable: saveTable,
     now: now,
     nextIds: nextIds,
-    saveHomework: function (date, classId, titles) {
-      homework.saveSessionHomework({ lesson_date: date, class_id: classId, titles: titles });
+    saveHomework: function (date, classId, lines) {
+      var payload = { lesson_date: date, class_id: classId };
+      if (Array.isArray(lines) && lines.some(function (line) { return line && typeof line === 'object'; })) payload.items = lines;
+      else payload.titles = lines;
+      homework.saveSessionHomework(payload);
     }
   });
 

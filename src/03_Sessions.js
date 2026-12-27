@@ -7,11 +7,12 @@
 var LMS = (typeof LMS !== 'undefined') ? LMS : {};
 if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
   LMS = require('./00_Core.js');
+  require('./27_HomeworkItems.js');
 }
 
 /**
  * ctx: { table(name) → rows, saveTable(name, rows), now() → timestamp, nextIds(prefix, count),
- * saveHomework(date, classId, titles) → replaces the date's checklist }. Callers run commands
+ * saveHomework(date, classId, lines) → replaces the date's checklist }. Callers run commands
  * inside the service transaction.
  */
 LMS.createSessionSync = function (ctx) {
@@ -280,12 +281,27 @@ LMS.createSessionSync = function (ctx) {
       // Legacy forms can rewrite an existing class checklist. Skip when personal items exist so a
       // student-specific homework line never becomes the class list. Do not invent a checklist
       // from lesson text alone (that stays the legacy path until checks materialize it).
+      // Title text is matched back onto stored items so a page edit keeps book_id and checks.
       if (titles.length && classItems.length &&
           LMS.joinHomeworkTitles(titles.map(function (t) { return { title: t }; })) !== homeworkText(g.date, g.classId)) {
         var hasPersonal = homeworkItems(g.date, g.classId).some(function (it) {
           return !LMS.isClassHomeworkItem(it);
         });
-        if (!hasPersonal) ctx.saveHomework(g.date, g.classId, titles);
+        if (!hasPersonal) {
+          var lines = LMS.legacyHomeworkLines(titles, classItems);
+          var kept = {};
+          lines.forEach(function (line) {
+            if (line && typeof line === 'object' && line.item_id) kept[LMS.toStr(line.item_id)] = true;
+          });
+          var removedIds = classItems.filter(function (it) { return !kept[LMS.toStr(it.item_id)]; })
+            .map(function (it) { return LMS.toStr(it.item_id); });
+          if (removedIds.length && table('HomeworkChecks').some(function (c) {
+            return removedIds.indexOf(LMS.toStr(c.item_id)) !== -1;
+          })) {
+            throw new Error('숙제 글을 바꾸면 기존 숙제 확인이 지워집니다. 오늘 수업 화면에서 교재별로 고쳐 주세요.');
+          }
+          ctx.saveHomework(g.date, g.classId, lines);
+        }
       }
       copyToLessons(g.date, g.classId, homework ? { homework: homework } : {});
     });

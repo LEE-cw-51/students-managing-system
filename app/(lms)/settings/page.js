@@ -65,7 +65,7 @@ function ReportPreview({ form, date }) {
   const teacher = form.teacher_name || LMS.DEFAULT_SETTINGS.teacher_name;
   const contact = form.contact || LMS.DEFAULT_SETTINGS.contact;
   const head = ['<' + LMS.formatKoreanDate(date) + '>', greeting, '오늘 ' + PREVIEW_NAME + ' 학생 학습 알림입니다.'].join('\n');
-  const tail = [closing, '', teacher + ' 드림', '연락처: ' + contact].join('\n');
+  const tail = [closing, '', teacher + ' 드림'].concat(contact ? ['연락처: ' + contact] : []).join('\n');
   return (
     <div className={'st-preview' + (open ? ' open' : '')}>
       <strong className="st-preview-title">일일 보고서 미리보기</strong>

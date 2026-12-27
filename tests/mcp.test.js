@@ -25,7 +25,7 @@ const { readWriteMode } = require('../lib/write-policy.js');
 const MCP_WRITE_MODES = LMS.MCP_WRITE_MODES;
 const normalizeWriteMode = LMS.normalizeMcpWriteMode;
 const { APP_SESSION, apply, reject } = require('../lib/proposals.js');
-const { withService, DEFAULT_WORKSPACE_ID } = require('../lib/store.js');
+const { withService, DEFAULT_WORKSPACE_ID, listAuditLogs } = require('../lib/store.js');
 const { exchangeToken, issueAuthorizationCode, pkceChallenge, registerClient, tokenRunner, validateAuthorizeParams, verifyAccessToken } = require('../lib/oauth.js');
 const { bootstrapAdmin, createInvite, acceptInvite, setUserDisabled } = require('../lib/accounts.js');
 const { sign } = require('../lib/signing.js');
@@ -635,6 +635,43 @@ describe('/api/mcp route', () => {
     const ver = await withService(DEFAULT_WORKSPACE_ID, (api) => String(api.getSettings().mcp_token_version || '0'));
     const legacy = sign({ typ: 'access', cid: 'c', ver, sc: '', exp: Math.floor(Date.now() / 1000) + 60 }, 'token');
     assertUnauthorized(await POST(rpc(LIST, { Authorization: `Bearer ${legacy}` })));
+  });
+
+  it('records ai.send.mcp for each offered tools/call, including a batched request', async () => {
+    const { POST } = await routeP;
+    const token = await accessToken(teacher);
+    const auth = { Authorization: `Bearer ${token}` };
+    const mcpRows = async () => (await listAuditLogs(teacher.wid)).filter((r) => r.action === 'ai.send.mcp');
+    const before = await mcpRows();
+
+    const listed = await POST(rpc(LIST, auth));
+    assert.equal(listed.status, 200);
+    assert.equal((await mcpRows()).length, before.length, 'tools/list does not record ai.send.mcp');
+
+    const query = '감사기록검색어';
+    const single = await POST(rpc(callTool('search_students', { query }), auth));
+    assert.equal(single.status, 200);
+    const afterSingle = await mcpRows();
+    assert.equal(afterSingle.length, before.length + 1);
+    assert.equal(afterSingle[0].target, 'search_students');
+    assert.equal(afterSingle[0].actor_id, teacher.uid);
+
+    const batched = await POST(rpc([
+      callTool('search_students', { query }, 11),
+      callTool('list_classes', {}, 12)
+    ], auth));
+    assert.equal(batched.status, 200);
+    const afterBatch = await mcpRows();
+    assert.equal(afterBatch.length, afterSingle.length + 2);
+    assert.deepEqual(afterBatch.slice(0, 2).map((r) => r.target).sort(), ['list_classes', 'search_students']);
+
+    const unknown = await POST(rpc(callTool('drop_tables', {}, 13), auth));
+    assert.equal((await unknown.json()).result.isError, true);
+    assert.equal((await mcpRows()).length, afterBatch.length, 'unknown tools are not recorded');
+
+    const logged = JSON.stringify(await mcpRows());
+    assert.ok(!logged.includes(query), 'audit rows must not store tool arguments');
+    assert.ok(!logged.includes('강사쪽학생'), 'audit rows must not store student names');
   });
 });
 

@@ -170,7 +170,7 @@ LMS.WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 LMS.DEFAULT_SETTINGS = {
   academy_name: '학생 관리 시스템',
   teacher_name: '이찬우',
-  contact: '010-4552-4496',
+  contact: '',
   report_greeting: '안녕하세요.',
   report_closing: '궁금하신 점이 있으시면 언제든지 문의해주시길 바랍니다.\n항상 최선을 다해 지도하겠습니다. 감사합니다.',
   assignment_A: '잘함',
@@ -1549,7 +1549,7 @@ LMS.buildDailyReport = function (lesson, student, settings, classStats, classNot
   closing.split('\n').forEach(function (row) { lines.push(row); });
   lines.push('');
   lines.push(teacher + ' 드림');
-  lines.push('연락처: ' + contact);
+  if (contact) lines.push('연락처: ' + contact);
   return lines.join('\n');
 };
 
