@@ -2,6 +2,7 @@
 
 import LMS from '../../../src/00_Core.js';
 import { shortDate } from '@/lib/format';
+import { distinctBookLabel } from './HomeworkFields';
 
 /** The boxes as the list the server stores, in the order shown. Blank ones are left out. */
 function bookEntries(ses, books) {
@@ -81,11 +82,11 @@ export default function ClassProgressField({ ses, books, lastProgress, onChange,
       {children}
       {books.map((b) => (
         <div className="field" key={b.book_id}>
-          <label htmlFor={`rec-progress-${b.book_id}`}>{b.name}</label>
+          <label htmlFor={`rec-progress-${b.book_id}`}>{distinctBookLabel(b, books)}</label>
           <textarea id={`rec-progress-${b.book_id}`} rows={1} value={ses.book_texts[b.book_id] || ''} placeholder="오늘 안 나갔으면 비워 두세요"
             onChange={(e) => setBook(b.book_id, e.target.value)} />
           {b.last ? (
-            <LastHint date={b.last.date} text={b.last.text} canCopy={!ses.book_texts[b.book_id]} label={`${b.name} 지난 진도 그대로 가져오기`}
+            <LastHint date={b.last.date} text={b.last.text} canCopy={!ses.book_texts[b.book_id]} label={`${distinctBookLabel(b, books)} 지난 진도 그대로 가져오기`}
               onCopy={() => setBook(b.book_id, b.last.text)} />
           ) : null}
           {renderHomework(b)}

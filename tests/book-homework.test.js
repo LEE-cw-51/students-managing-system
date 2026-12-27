@@ -49,7 +49,10 @@ describe('homework per textbook', () => {
     assert.equal(t.lesson(DAY).homework, '개념원리: 10쪽\n쎈: 80~83쪽 짝수\n오답노트');
     assert.match(t.api.generateDailyReport(t.lesson(DAY).lesson_id).text, /쎈: 80~83쪽 짝수/);
     const day = t.api.getTodayClassSession(DAY, t.classId);
-    assert.deepEqual(day.homework_books, [{ book_id: A, name: '개념원리' }, { book_id: B, name: '쎈' }]);
+    assert.deepEqual(day.homework_books, [
+      { book_id: A, name: '개념원리', from: '2026-09-01', to: '' },
+      { book_id: B, name: '쎈', from: '2026-09-01', to: '' }
+    ]);
   });
 
   it('opening and saving the day again keeps textbooks, ids and grades, personal homework included', () => {
@@ -175,6 +178,68 @@ describe('homework per textbook', () => {
       return [it.book_id, c.status];
     }));
     assert.deepEqual(byBook, { [past]: 'B', [current]: 'A' });
+  });
+
+  it('a titles round-trip of same-named books keeps both book_id rows and their checks', () => {
+    const store = createMemoryStore({ today: TODAY });
+    const api = LMS.createService(store);
+    const cls = api.createClass({
+      class_name: 'A반', weekday: '화',
+      textbooks: [
+        { book_id: 'n1', name: 'A', from: '2026-09-01', to: '2026-11-30' },
+        { book_id: 'n2', name: 'A', from: '2026-12-01', to: '' }
+      ]
+    });
+    const past = cls.textbooks[0].book_id;
+    const current = cls.textbooks[1].book_id;
+    const { student_id: sid } = api.createStudent({ name: '가' });
+    api.assignStudentToClass({ student_id: sid, class_id: cls.class_id, start_date: '2026-09-01' });
+    api.saveTodaySession({
+      lesson_date: DAY, class_id: cls.class_id, session: {},
+      homework_items: [h(past, '10쪽'), h(current, '10쪽')],
+      students: [{ student_id: sid, attendance: '출석' }]
+    });
+    const before = api.getSessionHomework(DAY, cls.class_id);
+    api.saveHomeworkChecks({
+      lesson_date: DAY, class_id: cls.class_id,
+      checks: [
+        { student_id: sid, item_id: before.items[0].item_id, status: 'B' },
+        { student_id: sid, item_id: before.items[1].item_id, status: 'A' }
+      ]
+    });
+    api.saveSessionHomework({ lesson_date: DAY, class_id: cls.class_id, titles: ['A: 10쪽', 'A: 10쪽'] });
+    const after = api.getSessionHomework(DAY, cls.class_id);
+    assert.deepEqual(after.items.map((it) => [it.item_id, it.book_id]), before.items.map((it) => [it.item_id, it.book_id]));
+    assert.deepEqual(Object.fromEntries(after.checks.map((c) => [c.item_id, c.status])), {
+      [before.items[0].item_id]: 'B', [before.items[1].item_id]: 'A'
+    });
+    assert.throws(
+      () => api.saveSessionHomework({ lesson_date: DAY, class_id: cls.class_id, titles: ['A: 10쪽'] }),
+      /여러 개입니다/
+    );
+    assert.deepEqual(api.getSessionHomework(DAY, cls.class_id).items.map((it) => it.book_id), [past, current]);
+  });
+
+  it('update_lesson can change a textbook homework line without dropping its checks', () => {
+    const t = setup();
+    t.save(DAY, [h(B, '80쪽')]);
+    const item = t.items()[0];
+    t.check(item, 'A');
+    const lesson = t.lesson(DAY);
+    t.api.updateLesson({ lesson_id: lesson.lesson_id, homework: '쎈: 81쪽' });
+    assert.deepEqual(t.items().map((it) => [it.item_id, it.book_id, it.text, it.title]), [[item.item_id, B, '81쪽', '쎈: 81쪽']]);
+    assert.deepEqual(t.grades(), { '쎈: 81쪽': 'A' });
+    t.api.updateLesson({ lesson_id: t.lesson(DAY).lesson_id, homework: '82쪽' });
+    assert.deepEqual(t.items().map((it) => [it.item_id, it.book_id, it.text]), [[item.item_id, B, '82쪽']]);
+    assert.equal(t.api.getSessionHomework(DAY, t.classId).checks[0].status, 'A');
+    t.save(DAY, [h(A, '10쪽'), h(B, '82쪽')]);
+    t.items().forEach((it) => t.check(it, 'B'));
+    assert.throws(
+      () => t.api.updateLesson({ lesson_id: t.lesson(DAY).lesson_id, homework: '쎈: 82쪽' }),
+      /숙제 확인이 지워집니다/
+    );
+    assert.deepEqual(t.items().map((it) => it.book_id), [A, B]);
+    assert.equal(t.api.getSessionHomework(DAY, t.classId).checks.length, 2);
   });
 });
 

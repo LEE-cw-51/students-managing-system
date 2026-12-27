@@ -9,7 +9,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import Badges from '@/components/domain/Badges';
 import ClassProgressField, { initialProgress, progressPayload, progressText } from './ClassProgressField';
-import { HomeworkGroup, HomeworkSection, PersonalHomework, homeworkLines, homeworkPayload } from './HomeworkFields';
+import { HomeworkGroup, HomeworkSection, PersonalHomework, homeworkLines, homeworkPayload, distinctBookLabel, homeworkCheckLabel } from './HomeworkFields';
 import DailyReportsModal from './DailyReportsModal';
 import CancelDayDialog from '@/components/domain/class/CancelDayDialog';
 import { api, useApi } from '@/lib/client-api';
@@ -257,6 +257,16 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
   const homework = form.homework;
   const setHomework = (list) => setForm((f) => ({ ...f, homework: list }));
   const homeworkBooks = data.homework_books || [];
+  const labelBooks = (() => {
+    const byId = {};
+    [...(cls.textbooks || []), ...progressBooks, ...homeworkBooks].forEach((b) => {
+      if (b.book_id) byId[b.book_id] = { book_id: b.book_id, name: b.name, from: b.from || '', to: b.to || '' };
+    });
+    [...priorClassItems, ...Object.values((prior && prior.personal_items_by_student) || {}).flat()].forEach((it) => {
+      if (it.book_id && !byId[it.book_id]) byId[it.book_id] = { book_id: it.book_id, name: it.book_name || '', from: '', to: '' };
+    });
+    return Object.values(byId);
+  })();
   const planHomework = data.daily_plan && data.daily_plan.homework ? data.daily_plan.homework : '';
   // The plan has one homework text: it belongs to a textbook only when the plan covers just that one.
   const planBooks = progressBooks.filter((b) => b.plan);
@@ -455,7 +465,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
           <ClassProgressField ses={form.session} books={progressBooks} lastProgress={data.last_progress}
             onChange={(patch) => setForm((f) => ({ ...f, session: { ...f.session, ...patch } }))}
             renderHomework={(b) => (homeworkBooks.some((x) => x.book_id === b.book_id)
-              ? <HomeworkGroup book={b} label={`${b.name} 숙제`} lines={homework} prior={prior} onChange={setHomework} /> : null)}>
+              ? <HomeworkGroup book={b} label={`${distinctBookLabel(b, progressBooks)} 숙제`} lines={homework} prior={prior} onChange={setHomework} /> : null)}>
             {data.daily_plan ? (
               <div className="plan-check">
                 <span>계획: <strong>{data.daily_plan.title || data.daily_plan.content}</strong></span>
@@ -631,7 +641,7 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                 <thead>
                   <tr>
                     <th>학생</th>
-                    {priorClassItems.map((it) => <th key={it.item_id} className="center">{it.title}</th>)}
+                    {priorClassItems.map((it) => <th key={it.item_id} className="center">{homeworkCheckLabel(it, labelBooks)}</th>)}
                     <th>개인 숙제</th>
                     <th />
                   </tr>
@@ -648,12 +658,13 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                         </td>
                         {priorClassItems.map((it) => {
                           if (replace) {
-                            return <td key={it.item_id} className="center muted" data-label={it.title}>—</td>;
+                            return <td key={it.item_id} className="center muted" data-label={homeworkCheckLabel(it, labelBooks)}>—</td>;
                           }
                           const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
+                          const itemLabel = homeworkCheckLabel(it, labelBooks);
                           return (
-                            <td key={it.item_id} className="center" data-label={it.title}>
-                              <GradeSelect value={grade} label={`${st.name} ${it.title}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
+                            <td key={it.item_id} className="center" data-label={itemLabel}>
+                              <GradeSelect value={grade} label={`${st.name} ${itemLabel}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
                             </td>
                           );
                         })}
@@ -664,8 +675,8 @@ function Editor({ data, onSaved, onGoDate, onGuard }) {
                                 const grade = (form.checks[st.student_id] || {})[it.item_id] || '';
                                 return (
                                   <label key={it.item_id} className="check-label" style={{ margin: 0 }}>
-                                    <GradeSelect value={grade} label={`${st.name} ${it.title}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
-                                    <span>{it.title} <span className="tag muted">개인</span></span>
+                                    <GradeSelect value={grade} label={`${st.name} ${homeworkCheckLabel(it, labelBooks)}`} onChange={(g) => setCheck(st.student_id, it.item_id, g)} />
+                                    <span>{homeworkCheckLabel(it, labelBooks)} <span className="tag muted">개인</span></span>
                                   </label>
                                 );
                               })}

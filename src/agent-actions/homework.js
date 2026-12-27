@@ -49,11 +49,11 @@ function hwDate_(v, label) {
 }
 
 /** The sent list (items or titles) with textbooks and titles settled as the save does, or null when neither was sent. */
-function hwLines_(svc, cls, date, args) {
+function hwLines_(svc, cls, date, args, studentId) {
   if (Array.isArray(args.items) && Array.isArray(args.titles)) throw new Error('숙제 목록은 items와 titles 중 하나만 넣어 주세요.');
   var list = Array.isArray(args.items) ? args.items : args.titles;
   if (!Array.isArray(list)) return null;
-  return svc.api.resolveHomeworkItems(date, hwStr_(cls.class_id), list);
+  return svc.api.resolveHomeworkItems(date, hwStr_(cls.class_id), list, studentId);
 }
 
 function hwStored_(svc, date, classId) {
@@ -271,7 +271,7 @@ var actions = {
       var student = hwStudent_(svc, args.student_id);
       var sid = hwStr_(student.student_id);
       var date = hwDate_(args.lesson_date);
-      var lines = hwLines_(svc, cls, date, args);
+      var lines = hwLines_(svc, cls, date, args, sid);
       var hasReplace = args.replace_class !== undefined && args.replace_class !== null;
       if (!lines && !hasReplace) throw new Error('items나 titles(개인 숙제 목록) 또는 replace_class를 넣어 주세요.');
       var rows = hwOwned_(svc, date, cid, sid);

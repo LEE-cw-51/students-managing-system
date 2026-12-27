@@ -162,13 +162,15 @@ LMS.createHomework = function (ctx) {
   }
 
   /** Sent homework lines of a day with their textbook and title settled (LMS.resolveHomeworkItems). */
-  function resolveItems(date, classId, list) {
-    var stored = sessionSync.homeworkItems(date, classId);
-    return LMS.resolveHomeworkItems(list, LMS.homeworkBooks(LMS.classTextbooks(ctx.requireClass(classId)), stored), stored);
+  function resolveItems(date, classId, list, studentId) {
+    studentId = LMS.toStr(studentId);
+    var all = sessionSync.homeworkItems(date, classId);
+    var stored = all.filter(function (row) { return LMS.toStr(row.student_id) === studentId; });
+    return LMS.resolveHomeworkItems(list, LMS.homeworkBooks(LMS.classTextbooks(ctx.requireClass(classId)), all), stored);
   }
 
-  function sentItems_(date, classId, data) {
-    return resolveItems(date, classId, Array.isArray(data.items) ? data.items : data.titles);
+  function sentItems_(date, classId, data, studentId) {
+    return resolveItems(date, classId, Array.isArray(data.items) ? data.items : data.titles, studentId);
   }
 
   /**
@@ -195,7 +197,7 @@ LMS.createHomework = function (ctx) {
     var classId = LMS.toStr(data.class_id);
     ctx.requireClass(classId);
     if (!LMS.isIsoDate(date)) throw new Error('수업 날짜가 올바르지 않습니다.');
-    replaceHomeworkItems_(date, classId, '', sentItems_(date, classId, data));
+    replaceHomeworkItems_(date, classId, '', sentItems_(date, classId, data, ''));
     return getSessionHomework(date, classId);
   }
 
@@ -213,7 +215,7 @@ LMS.createHomework = function (ctx) {
         data.replace_class !== undefined ? data.replace_class : data.homework_replace_class);
     }
     if (Array.isArray(data.items) || Array.isArray(data.titles)) {
-      replaceHomeworkItems_(date, classId, studentId, sentItems_(date, classId, data));
+      replaceHomeworkItems_(date, classId, studentId, sentItems_(date, classId, data, studentId));
     } else {
       sessionSync.afterHomeworkChanged(date, classId);
     }
@@ -242,10 +244,10 @@ LMS.createHomework = function (ctx) {
     var prior = opts.prior || {};
     var assertStudent = typeof opts.assertStudent === 'function' ? opts.assertStudent : function () {};
 
-    var classItems = resolveItems(date, classId, opts.homework_items);
+    var classItems = resolveItems(date, classId, opts.homework_items, '');
     var personalByStudent = {};
     students.forEach(function (s) {
-      personalByStudent[LMS.toStr(s.student_id)] = resolveItems(date, classId, s.personal_homework);
+      personalByStudent[LMS.toStr(s.student_id)] = resolveItems(date, classId, s.personal_homework, s.student_id);
     });
 
     var grades = {};

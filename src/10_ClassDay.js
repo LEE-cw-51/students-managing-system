@@ -41,10 +41,13 @@ LMS.createClassDayRecording = function (ctx) {
     var recordedOnly = session.book_progress.filter(function (p) {
       return !books.some(function (b) { return b.book_id === p.book_id; });
     });
+    var known = LMS.classTextbooks(cls);
     return books.concat(recordedOnly).map(function (b) {
       var last = LMS.lastBookProgress(earlierSessions, b.book_id);
+      var meta = known.filter(function (x) { return x.book_id === b.book_id; })[0] || b;
       return {
-        book_id: b.book_id, name: b.name, plan: planTexts[b.book_id] || '',
+        book_id: b.book_id, name: b.name, from: LMS.toStr(meta.from), to: LMS.toStr(meta.to),
+        plan: planTexts[b.book_id] || '',
         last: last ? { date: last.date, text: last.text } : null
       };
     });
